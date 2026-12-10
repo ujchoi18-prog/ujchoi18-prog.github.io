@@ -1,0 +1,3144 @@
+
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>모노크롬 폐교: 3층의 악몽</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <style>
+        * {
+            user-select: none;
+            -webkit-user-select: none;
+            box-sizing: border-box;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #050506;
+            font-family: 'Inter', sans-serif;
+            color: #f4f4f5;
+        }
+        .mono-font {
+            font-family: 'Share Tech Mono', monospace;
+        }
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 모노크롬 필름 비네트 */
+        .film-vignette {
+            background: radial-gradient(circle at center, transparent 54%, rgba(0, 0, 0, 0.85) 100%);
+            pointer-events: none;
+        }
+
+        /* 귀신 근접 시 핏빛 붉은 공포 화면 연출 */
+        #red-tint-screen {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 12;
+            background: rgba(153, 27, 27, 0.45);
+            mix-blend-mode: multiply;
+            opacity: 0;
+            transition: opacity 0.14s ease-out;
+        }
+        #danger-pulse {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 13;
+            background: radial-gradient(circle at center, rgba(220, 38, 38, 0.14) 22%, rgba(185, 28, 28, 0.62) 68%, rgba(69, 10, 10, 0.94) 100%);
+            opacity: 0;
+            transition: opacity 0.12s ease-out;
+        }
+        #devour-flash {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 25;
+            background: radial-gradient(circle at center, rgba(220, 38, 38, 0.35) 10%, rgba(127, 29, 29, 0.92) 75%, #000000 100%);
+            opacity: 0;
+        }
+
+        /* 포획 시 화면 글리치 & 흔들림 이펙트 */
+        @keyframes caughtGlitchShake {
+            0% { transform: translate(0, 0) scale(1); filter: contrast(1.4) brightness(1.1); }
+            20% { transform: translate(-12px, 8px) scale(1.04) skewX(-3deg); filter: contrast(2.2) invert(0.15); }
+            40% { transform: translate(14px, -10px) scale(1.06) skewX(4deg); filter: contrast(2.6) saturate(3); }
+            60% { transform: translate(-10px, -6px) scale(1.03) skewX(-2deg); filter: contrast(1.9) invert(0.2); }
+            80% { transform: translate(9px, 11px) scale(1.05) skewX(2deg); filter: contrast(2.4); }
+            100% { transform: translate(0, 0) scale(1.02); filter: contrast(1.6); }
+        }
+        .caught-shake-active {
+            animation: caughtGlitchShake 0.14s infinite;
+        }
+
+        /* 사물함 은신 시 문 살창 틈새 실시간 바깥 시야 */
+        .locker-slits {
+            display: none;
+            pointer-events: none;
+            background: linear-gradient(
+                90deg,
+                rgba(2, 2, 3, 0.96) 0%,
+                rgba(2, 2, 3, 0.96) 9%,
+                rgba(0, 0, 0, 0.04) 11%,
+                rgba(0, 0, 0, 0.04) 46%,
+                rgba(2, 2, 3, 0.92) 48%,
+                rgba(2, 2, 3, 0.92) 52%,
+                rgba(0, 0, 0, 0.04) 54%,
+                rgba(0, 0, 0, 0.04) 89%,
+                rgba(2, 2, 3, 0.96) 91%,
+                rgba(2, 2, 3, 0.96) 100%
+            );
+            box-shadow: inset 0 0 65px rgba(0, 0, 0, 0.85);
+        }
+
+        .glass-panel {
+            background: rgba(12, 12, 15, 0.88);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            backdrop-filter: blur(10px);
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- 필름 노이즈 & 핏빛 위험 비네트 -->
+    <canvas id="noise-canvas" class="fixed inset-0 w-full h-full pointer-events-none z-10 opacity-25"></canvas>
+    <div class="fixed inset-0 film-vignette z-10"></div>
+    <div id="red-tint-screen"></div>
+    <div id="danger-pulse"></div>
+    <div id="devour-flash"></div>
+
+    <!-- 사물함 은신 오버레이 -->
+    <div id="locker-overlay" class="fixed inset-0 locker-slits z-15">
+        <div class="absolute bottom-12 left-1/2 -translate-x-1/2 text-center bg-black/90 px-6 py-3 rounded-2xl border border-zinc-600 shadow-2xl">
+            <p class="text-xs sm:text-sm font-bold tracking-widest text-zinc-100 mono-font">사물함 문 틈새로 바깥을 살피는 중...</p>
+            <p class="text-xs text-zinc-400 mt-1">[E] 키를 눌러 사물함 밖으로 나가기</p>
+        </div>
+    </div>
+
+    <!-- 인게임 HUD -->
+    <div id="hud" class="hidden fixed inset-0 pointer-events-none z-20">
+        <!-- 좌측 상단: 현재 층수 & 구역 -->
+        <div class="fixed top-4 left-4 flex flex-col gap-2">
+            <div class="glass-panel rounded-2xl px-4 py-2.5 flex items-center gap-3">
+                <span id="hud-floor-badge" class="mono-font px-2.5 py-1 rounded-lg bg-white text-black font-black text-sm">1F</span>
+                <div>
+                    <div id="hud-zone-name" class="text-xs sm:text-sm font-bold text-white">1층 중앙 현관 로비</div>
+                    <div id="hud-room-info" class="mono-font text-[11px] text-zinc-400">SOLO MODE</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 상단 중앙: 열쇠 현황(0/5) & 손전등 상태 -->
+        <div class="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2">
+            <div class="glass-panel rounded-full px-5 py-2 flex items-center gap-4">
+                <div class="flex items-center gap-1.5">
+                    <span class="text-xs text-zinc-400 font-bold">열쇠:</span>
+                    <span id="hud-key-count" class="mono-font text-base font-black text-amber-300">0/5</span>
+                </div>
+                <div class="w-px h-4 bg-zinc-700"></div>
+                <div class="flex items-center gap-1.5">
+                    <span class="text-xs text-zinc-400 font-bold">손전등</span>
+                    <span id="hud-flashlight-state" class="mono-font text-xs font-bold text-emerald-400">ON [F]</span>
+                </div>
+            </div>
+            <div id="hud-toast" class="hidden max-w-md text-center px-4 py-2 rounded-2xl bg-black/95 border border-zinc-500 text-xs sm:text-sm font-bold text-white shadow-2xl"></div>
+        </div>
+
+        <!-- 우측 상단: 온라인 상태 & 친구 목록 -->
+        <div class="fixed top-4 right-4 flex flex-col items-end gap-2">
+            <div class="glass-panel rounded-2xl px-3.5 py-2 flex items-center gap-2">
+                <span id="net-status-dot" class="w-2.5 h-2.5 rounded-full bg-zinc-500"></span>
+                <span id="net-status-text" class="mono-font text-xs font-bold text-zinc-300">솔로 플레이</span>
+            </div>
+            <div id="party-panel" class="hidden glass-panel rounded-2xl p-3 min-w-[165px]">
+                <div class="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5">접속 중인 친구</div>
+                <div id="party-list" class="space-y-1 text-xs"></div>
+            </div>
+        </div>
+
+        <!-- 중앙 크로스헤어 & 상호작용 안내 -->
+        <div class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+            <div id="crosshair" class="w-1.5 h-1.5 rounded-full bg-white/85 transition-transform duration-150"></div>
+            <div id="interact-prompt" class="hidden mt-4 px-4 py-1.5 rounded-xl bg-black/90 border border-zinc-400 text-xs sm:text-sm font-bold text-white shadow-xl whitespace-nowrap">
+                [E] 상호작용
+            </div>
+        </div>
+
+        <!-- 하단 스태미나 & 조작 안내 -->
+        <div class="fixed bottom-4 left-4 right-4 flex flex-col sm:flex-row justify-between items-end gap-3">
+            <div class="w-full sm:w-64 glass-panel rounded-2xl p-3">
+                <div class="flex justify-between text-[11px] text-zinc-300 font-bold mb-1">
+                    <span>스태미나 [SHIFT]</span>
+                    <span id="hud-stamina-text" class="mono-font">100%</span>
+                </div>
+                <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                    <div id="hud-stamina-bar" class="h-full bg-white transition-all duration-75" style="width: 100%;"></div>
+                </div>
+            </div>
+
+            <div class="glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap items-center gap-2.5 text-[11px] text-zinc-300">
+                <span><strong class="text-white">WASD</strong> 이동</span>
+                <span class="text-zinc-600">|</span>
+                <span><strong class="text-white">마우스/드래그/←→</strong> 시점</span>
+                <span class="text-zinc-600">|</span>
+                <span><strong class="text-white">E</strong> 문·사물함·엘베·단서</span>
+                <span class="text-zinc-600">|</span>
+                <span><strong class="text-white">1/2/3</strong> 핑</span>
+                <span class="text-zinc-600">|</span>
+                <button id="pause-btn" type="button" class="pointer-events-auto text-white font-bold underline cursor-pointer">일시정지 [P]</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 시작 로비 화면 -->
+    <div id="title-screen" class="fixed inset-0 z-40 bg-black/95 flex items-center justify-center p-4 overflow-y-auto">
+        <div class="max-w-xl w-full glass-panel rounded-3xl p-6 sm:p-8 shadow-2xl border border-zinc-700 my-auto">
+            <div class="inline-block px-3 py-1 rounded-full bg-zinc-900 border border-zinc-700 text-[11px] mono-font text-zinc-300 mb-3">
+                SUPABASE REALTIME // 3-FLOOR ABANDONED SCHOOL
+            </div>
+            <h1 class="text-3xl sm:text-4xl font-black tracking-tight text-white mb-2">
+                모노크롬 폐교: 3층의 악몽
+            </h1>
+            <p class="text-zinc-400 text-sm mb-5 leading-relaxed">
+                흑백으로 얼어붙은 3층 폐교 12개 교실에 숨겨진 <span class="text-amber-300 font-bold">탈출 열쇠 5개</span>를 모두 찾아 1층 북쪽 철문으로 탈출하세요.
+                교실 속 <span class="text-sky-300 font-bold">단서 메모</span>를 읽고, 연결된 계단과 <span class="text-zinc-200 font-bold">3D 엘리베이터</span>를 활용해 추격을 따돌리세요.
+            </p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                <div>
+                    <label class="block text-xs font-bold text-zinc-400 mb-1">내 닉네임</label>
+                    <input id="input-nickname" type="text" maxlength="12" placeholder="예: 김학생" class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white focus:outline-none focus:border-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-zinc-400 mb-1">친구와 맞출 방 코드 (4자리)</label>
+                    <div class="flex gap-2">
+                        <input id="input-room-code" type="text" maxlength="6" placeholder="예: 7777" class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white mono-font uppercase focus:outline-none focus:border-white">
+                        <button id="btn-random-code" type="button" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 border border-zinc-600 whitespace-nowrap cursor-pointer">랜덤</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+                <button id="btn-start-coop" type="button" class="w-full py-3.5 rounded-2xl bg-white hover:bg-zinc-200 text-black font-black text-sm tracking-wider transition cursor-pointer shadow-lg">
+                    방 입장 / 친구와 같이하기
+                </button>
+                <button id="btn-start-solo" type="button" class="w-full py-3.5 rounded-2xl bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-sm tracking-wider border border-zinc-600 transition cursor-pointer">
+                    혼자 플레이하기
+                </button>
+            </div>
+
+            <div class="bg-zinc-900/90 rounded-2xl p-4 border border-zinc-800 text-xs text-zinc-300 space-y-1.5">
+                <div>• <strong class="text-white">전 구역 이동:</strong> 서·동쪽 계단으로 1~3층을 끊김 없이 오르내리거나 중앙 <strong class="text-white">3D 엘리베이터</strong>를 탑승하세요.</div>
+                <div>• <strong class="text-white">단서 & 열쇠 5개:</strong> 12개 교실의 <strong class="text-white">단서 메모([E])</strong>를 조사하면 남은 열쇠 위치를 알 수 있습니다.</div>
+                <div>• <strong class="text-white">은신 생존:</strong> 붉은 화면과 발소리가 커지면 가까운 복도나 교실 <strong class="text-white">사물함([E])</strong>에 숨으세요.</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 일시정지 화면 -->
+    <div id="pause-screen" class="hidden fixed inset-0 z-30 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="max-w-sm w-full glass-panel rounded-3xl p-6 text-center space-y-4 border border-zinc-700">
+            <h2 class="text-2xl font-black text-white">일시 정지</h2>
+            <p class="text-xs text-zinc-400">멀티플레이 중에는 일시정지 중에도 시간이 흐릅니다.</p>
+            <div class="text-left space-y-1">
+                <div class="flex justify-between text-xs text-zinc-300">
+                    <span>시점 회전 감도</span>
+                    <span id="sens-label" class="mono-font">1.0</span>
+                </div>
+                <input id="sens-slider" type="range" min="0.3" max="2.5" step="0.1" value="1.0" class="w-full accent-white">
+            </div>
+            <button id="btn-resume" type="button" class="w-full py-3 rounded-2xl bg-white text-black font-black text-sm cursor-pointer">계속하기</button>
+            <button id="btn-to-lobby" type="button" class="w-full py-2.5 rounded-2xl bg-zinc-900 text-zinc-300 border border-zinc-700 text-xs font-bold cursor-pointer">로비로 나가기</button>
+        </div>
+    </div>
+
+    <!-- 게임 종료 화면 -->
+    <div id="end-screen" class="hidden fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4">
+        <div class="max-w-md w-full glass-panel rounded-3xl p-7 text-center border border-zinc-700">
+            <div id="end-badge" class="mono-font inline-block px-3 py-1 rounded-full text-xs font-bold mb-3"></div>
+            <h2 id="end-title" class="text-3xl font-black text-white mb-2"></h2>
+            <p id="end-desc" class="text-sm text-zinc-400 mb-6 leading-relaxed"></p>
+            <button id="btn-restart" type="button" class="w-full py-3.5 rounded-2xl bg-white text-black font-black text-sm tracking-wider hover:bg-zinc-200 transition cursor-pointer">
+                다시 시작하기
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. Supabase Realtime 설정 및 전역 네트워크 상태
+        // ==========================================
+        const SUPABASE_URL = 'https://plzyjetmqckxpxuhoqcr.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_KkTT_1hJ83rxk5Sc-s8wYg_a1DC6eAj';
+        let supabaseClient = null;
+        try {
+            if (window.supabase && typeof window.supabase.createClient === 'function') {
+                supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+            }
+        } catch (e) {
+            console.warn('Supabase 초기화 건너뜀 (로컬 실행):', e);
+        }
+
+        const MY_PLAYER_ID = 'player_' + Math.random().toString(36).substring(2, 10);
+        let roomChannel = null;
+        let isMultiplayer = false;
+        let isRoomHost = true;
+        let activeRoomCode = 'SOLO';
+        let lastNetSendTime = 0;
+
+        // ==========================================
+        // 2. 프로시저럴 공포 오디오 엔진 (발소리 · 심장 · 문 · 엘리베이터 · 비명)
+        // ==========================================
+        class SchoolHorrorAudio {
+            constructor() {
+                this.ctx = null;
+                this.master = null;
+                this.stepTimer = 0;
+                this.heartbeatTimer = 0;
+            }
+            init() {
+                try {
+                    if (!this.ctx) {
+                        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                        if (!AudioCtx) return;
+                        this.ctx = new AudioCtx();
+                        this.master = this.ctx.createGain();
+                        this.master.gain.value = 0.78;
+                        this.master.connect(this.ctx.destination);
+                        this.startDarkDrone();
+                    }
+                    if (this.ctx && this.ctx.state === 'suspended') {
+                        this.ctx.resume();
+                    }
+                } catch (e) {}
+            }
+            startDarkDrone() {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const filter = this.ctx.createBiquadFilter();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.value = 46;
+                filter.type = 'lowpass';
+                filter.frequency.value = 115;
+                gain.gain.value = 0.035;
+                osc.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.master);
+                osc.start();
+            }
+            playPlayerStep(sprint) {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(sprint ? 98 : 74, now);
+                osc.frequency.exponentialRampToValueAtTime(26, now + 0.085);
+                g.gain.setValueAtTime(sprint ? 0.11 : 0.055, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now); osc.stop(now + 0.095);
+            }
+            playGhostFootstep(dist, floorDiff) {
+                if (!this.ctx || floorDiff > 1) return;
+                const maxDist = floorDiff === 0 ? 24 : 13;
+                if (dist > maxDist) return;
+                const atten = Math.pow(1 - dist / maxDist, 2) * (floorDiff === 0 ? 0.65 : 0.25);
+                if (atten <= 0.01) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(62, now);
+                osc.frequency.exponentialRampToValueAtTime(17, now + 0.22);
+                g.gain.setValueAtTime(atten, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now); osc.stop(now + 0.24);
+            }
+            playHeartbeat(intensity) {
+                if (!this.ctx || intensity <= 0.05) return;
+                const now = this.ctx.currentTime;
+                [0, 0.17].forEach((offset, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const g = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(54, now + offset);
+                    osc.frequency.exponentialRampToValueAtTime(22, now + offset + 0.13);
+                    g.gain.setValueAtTime((i === 0 ? 0.34 : 0.2) * intensity, now + offset);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.14);
+                    osc.connect(g); g.connect(this.master);
+                    osc.start(now + offset); osc.stop(now + offset + 0.15);
+                });
+            }
+            playDoorCreak(open) {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(open ? 150 : 210, now);
+                osc.frequency.linearRampToValueAtTime(open ? 230 : 120, now + 0.22);
+                g.gain.setValueAtTime(0.08, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now); osc.stop(now + 0.24);
+            }
+            playKeyPickup() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                [1318, 1760, 2349].forEach((f, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const g = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(f, now + idx * 0.05);
+                    g.gain.setValueAtTime(0.11, now + idx * 0.05);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.32);
+                    osc.connect(g); g.connect(this.master);
+                    osc.start(now + idx * 0.05); osc.stop(now + idx * 0.05 + 0.33);
+                });
+            }
+            playPaperRustle() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(620, now);
+                osc.frequency.exponentialRampToValueAtTime(240, now + 0.12);
+                g.gain.setValueAtTime(0.09, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now); osc.stop(now + 0.14);
+            }
+            playElevatorHum() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(82, now);
+                osc.frequency.linearRampToValueAtTime(104, now + 1.1);
+                g.gain.setValueAtTime(0.09, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now); osc.stop(now + 1.3);
+            }
+            playClickSound() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const g = this.ctx.createGain();
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(880, now);
+                osc.frequency.exponentialRampToValueAtTime(240, now + 0.03);
+                g.gain.setValueAtTime(0.07, now);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+                osc.connect(g); g.connect(this.master);
+                osc.start(now); osc.stop(now + 0.04);
+            }
+            playJumpscareScream() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                [360, 415, 780, 1190].forEach(f => {
+                    const osc = this.ctx.createOscillator();
+                    const g = this.ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(f, now);
+                    osc.frequency.linearRampToValueAtTime(f * 1.38, now + 0.25);
+                    osc.frequency.exponentialRampToValueAtTime(85, now + 1.4);
+                    g.gain.setValueAtTime(0.24, now);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
+                    osc.connect(g); g.connect(this.master);
+                    osc.start(now); osc.stop(now + 1.5);
+                });
+            }
+        }
+        const audio = new SchoolHorrorAudio();
+
+        // ==========================================
+        // 3. Three.js 렌더러 & 조명 설정 (고화질 + 컴컴한 암흑 분위기)
+        // ==========================================
+        const canvas = document.getElementById('game-canvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 0.98;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x030304);
+        scene.fog = new THREE.FogExp2(0x030304, 0.042);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.08, 85);
+        camera.rotation.order = 'YXZ';
+
+        const ambientLight = new THREE.AmbientLight(0x26262c, 0.42);
+        scene.add(ambientLight);
+
+        const flashlight = new THREE.SpotLight(0xf8fafc, 4.6, 42, Math.PI / 3.7, 0.62, 1.15);
+        flashlight.castShadow = true;
+        flashlight.shadow.mapSize.width = 1024;
+        flashlight.shadow.mapSize.height = 1024;
+        flashlight.shadow.camera.near = 0.2;
+        flashlight.shadow.camera.far = 42;
+        const flashlightTarget = new THREE.Object3D();
+        scene.add(flashlight, flashlightTarget);
+        flashlight.target = flashlightTarget;
+
+        const worldGroup = new THREE.Group();
+        scene.add(worldGroup);
+
+        function createSeededRandom(seedStr) {
+            let h = 2166136261 >>> 0;
+            for (let i = 0; i < seedStr.length; i++) {
+                h ^= seedStr.charCodeAt(i);
+                h = Math.imul(h, 16777619);
+            }
+            return function () {
+                h += h << 13; h ^= h >>> 7;
+                h += h << 3;  h ^= h >>> 17;
+                h += h << 5;
+                return (h >>> 0) / 4294967296;
+            };
+        }
+
+        function createMonochromeTextures() {
+            const wallCanvas = document.createElement('canvas');
+            wallCanvas.width = 512; wallCanvas.height = 512;
+            const wCtx = wallCanvas.getContext('2d');
+            wCtx.fillStyle = '#8e8e94';
+            wCtx.fillRect(0, 0, 512, 512);
+            // 콘크리트/회벽 미세 노이즈 및 얼룩
+            for (let i = 0; i < 4200; i++) {
+                const v = 115 + Math.floor(Math.random() * 45);
+                wCtx.fillStyle = `rgba(${v},${v},${v + 2},0.16)`;
+                wCtx.fillRect(Math.random() * 512, Math.random() * 512, 3, 3);
+            }
+            // 학교 복도/교실 하단 페인트 투톤 마감 & 걸레받이
+            wCtx.fillStyle = '#323238';
+            wCtx.fillRect(0, 290, 512, 222);
+            wCtx.fillStyle = '#141417';
+            wCtx.fillRect(0, 282, 512, 10);
+            wCtx.fillRect(0, 492, 512, 20);
+            const wallTex = new THREE.CanvasTexture(wallCanvas);
+            wallTex.anisotropy = 4;
+
+            const floorCanvas = document.createElement('canvas');
+            floorCanvas.width = 512; floorCanvas.height = 512;
+            const fCtx = floorCanvas.getContext('2d');
+            fCtx.fillStyle = '#3f3f45';
+            fCtx.fillRect(0, 0, 512, 512);
+            // 학교 마루판/테라조 타일 디테일
+            for (let y = 0; y < 512; y += 32) {
+                fCtx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.06)';
+                fCtx.fillRect(0, y, 512, 32);
+            }
+            fCtx.strokeStyle = '#1f1f23';
+            fCtx.lineWidth = 2;
+            for (let i = 0; i <= 512; i += 64) {
+                fCtx.beginPath(); fCtx.moveTo(i, 0); fCtx.lineTo(i, 512); fCtx.stroke();
+                fCtx.beginPath(); fCtx.moveTo(0, i); fCtx.lineTo(512, i); fCtx.stroke();
+            }
+            const floorTex = new THREE.CanvasTexture(floorCanvas);
+            floorTex.anisotropy = 4;
+
+            const ceilCanvas = document.createElement('canvas');
+            ceilCanvas.width = 512; ceilCanvas.height = 512;
+            const cCtx = ceilCanvas.getContext('2d');
+            cCtx.fillStyle = '#3a3a40';
+            cCtx.fillRect(0, 0, 512, 512);
+            cCtx.strokeStyle = '#1c1c20';
+            cCtx.lineWidth = 4;
+            for (let x = 0; x <= 512; x += 128) {
+                cCtx.beginPath(); cCtx.moveTo(x, 0); cCtx.lineTo(x, 512); cCtx.stroke();
+            }
+            for (let y = 0; y <= 512; y += 128) {
+                cCtx.beginPath(); cCtx.moveTo(0, y); cCtx.lineTo(512, y); cCtx.stroke();
+            }
+            const ceilTex = new THREE.CanvasTexture(ceilCanvas);
+            ceilTex.anisotropy = 4;
+
+            return { wallTex, floorTex, ceilTex };
+        }
+        const textures = createMonochromeTextures();
+
+        function createSignTexture(title, sub) {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 96;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#09090b';
+            ctx.fillRect(0, 0, 256, 96);
+            ctx.strokeStyle = '#e4e4e7';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(4, 4, 248, 88);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 28px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(title, 128, 44);
+            ctx.fillStyle = '#a1a1aa';
+            ctx.font = 'bold 18px monospace';
+            ctx.fillText(sub, 128, 74);
+            return new THREE.CanvasTexture(c);
+        }
+
+        // ==========================================
+        // 4. 3층 폐교 레이아웃 설계 (1~3층 완전 밀폐 + 서/동측 연속 계단 + 중앙 엘리베이터)
+        // ==========================================
+        const GRID_SIZE = 23;
+        const CELL_SIZE = 3.2;
+        const FLOOR_HEIGHT = 4.0;
+        const NUM_FLOORS = 3;
+        const TOTAL_KEYS_REQUIRED = 5;
+
+        const floorGrids = [];
+        const zoneNameGrids = [];
+        const stairsList = [];
+        const ELEVATOR_GRID = { gx: 9, gz: 11 };
+
+        function gridToWorld(gx, gz, floorIdx) {
+            return new THREE.Vector3(
+                (gx - GRID_SIZE / 2 + 0.5) * CELL_SIZE,
+                floorIdx * FLOOR_HEIGHT,
+                (gz - GRID_SIZE / 2 + 0.5) * CELL_SIZE
+            );
+        }
+
+        function buildSchoolLayouts() {
+            floorGrids.length = 0;
+            zoneNameGrids.length = 0;
+            stairsList.length = 0;
+
+            for (let f = 0; f < NUM_FLOORS; f++) {
+                const grid = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(1));
+                const zones = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(`${f + 1}층 복도`));
+
+                // 북측 복도(gz=10) 및 남측 복도(gz=12)
+                for (let gx = 2; gx <= 20; gx++) {
+                    grid[10][gx] = 0;
+                    grid[12][gx] = 0;
+                    zones[10][gx] = `${f + 1}층 북측 복도`;
+                    zones[12][gx] = `${f + 1}층 남측 복도`;
+                }
+                // 서측 계단 복도(gx=2) 및 동측 계단 복도(gx=20)
+                for (let gz = 4; gz <= 18; gz++) {
+                    grid[gz][2] = 0;
+                    grid[gz][20] = 0;
+                    zones[gz][2] = `${f + 1}층 서측 계단 복도`;
+                    zones[gz][20] = `${f + 1}층 동측 계단 복도`;
+                }
+                // 중앙 로비 / 홀 (gx=10..12, gz=9..13)
+                for (let gz = 9; gz <= 13; gz++) {
+                    for (let gx = 10; gx <= 12; gx++) {
+                        grid[gz][gx] = 0;
+                        zones[gz][gx] = f === 0 ? '1층 중앙 현관 로비' : `${f + 1}층 중앙 홀`;
+                    }
+                }
+                // 중앙 엘리베이터 샤프트 공간 (gx=9, gz=11)
+                grid[ELEVATOR_GRID.gz][ELEVATOR_GRID.gx] = 0;
+                zones[ELEVATOR_GRID.gz][ELEVATOR_GRID.gx] = `${f + 1}층 중앙 엘리베이터`;
+
+                // 1) 북서쪽 교실 (gx=4..8, gz=5..8), 출입구(gx=9, gz=7)
+                for (let gz = 5; gz <= 8; gz++) {
+                    for (let gx = 4; gx <= 8; gx++) {
+                        grid[gz][gx] = 0;
+                        zones[gz][gx] = f === 0 ? '1층 1-1 교실' : (f === 1 ? '2층 제1 과학실' : '3층 미술실');
+                    }
+                }
+                grid[7][9] = 0;
+                zones[7][9] = f === 0 ? '1층 1-1 교실 입구' : (f === 1 ? '2층 제1 과학실 입구' : '3층 미술실 입구');
+
+                // 2) 북동쪽 교실 (gx=14..18, gz=5..8), 출입구(gx=13, gz=7)
+                for (let gz = 5; gz <= 8; gz++) {
+                    for (let gx = 14; gx <= 18; gx++) {
+                        grid[gz][gx] = 0;
+                        zones[gz][gx] = f === 0 ? '1층 1-2 교실' : (f === 1 ? '2층 제2 과학실' : '3층 조소실');
+                    }
+                }
+                grid[7][13] = 0;
+                zones[7][13] = f === 0 ? '1층 1-2 교실 입구' : (f === 1 ? '2층 제2 과학실 입구' : '3층 조소실 입구');
+
+                // 3) 남서쪽 교실 (gx=4..8, gz=14..17), 출입구(gx=9, gz=15)
+                for (let gz = 14; gz <= 17; gz++) {
+                    for (let gx = 4; gx <= 8; gx++) {
+                        grid[gz][gx] = 0;
+                        zones[gz][gx] = f === 0 ? '1층 보건실' : (f === 1 ? '2층 2-1 교실' : '3층 3-1 교실');
+                    }
+                }
+                grid[15][9] = 0;
+                zones[15][9] = f === 0 ? '1층 보건실 입구' : (f === 1 ? '2층 2-1 교실 입구' : '3층 3-1 교실 입구');
+
+                // 4) 남동쪽 교실 (gx=14..18, gz=14..17), 출입구(gx=13, gz=15)
+                for (let gz = 14; gz <= 17; gz++) {
+                    for (let gx = 14; gx <= 18; gx++) {
+                        grid[gz][gx] = 0;
+                        zones[gz][gx] = f === 0 ? '1층 교무실' : (f === 1 ? '2층 2-2 교실' : '3층 3-2 자료보관실');
+                    }
+                }
+                grid[15][13] = 0;
+                zones[15][13] = f === 0 ? '1층 교무실 입구' : (f === 1 ? '2층 2-2 교실 입구' : '3층 3-2 자료보관실 입구');
+
+                // 1층 북쪽 중앙: 잠긴 철문 '열쇠방 (EXIT)'
+                if (f === 0) {
+                    for (let gz = 4; gz <= 8; gz++) {
+                        for (let gx = 10; gx <= 12; gx++) {
+                            grid[gz][gx] = 0;
+                            zones[gz][gx] = gz <= 6 ? '1층 열쇠방 (EXIT 탈출구)' : '1층 열쇠방 앞 복도';
+                        }
+                    }
+                }
+
+                floorGrids.push(grid);
+                zoneNameGrids.push(zones);
+            }
+
+            // 서측(gx=2)과 동측(gx=20) 양쪽 계단홀: 1층 -> 2층 -> 3층 끊김 없이 연속 연결
+            stairsList.push({ fromFloor: 0, toFloor: 1, gx: 2, zLow: 8, zHigh: 5 });
+            stairsList.push({ fromFloor: 0, toFloor: 1, gx: 20, zLow: 8, zHigh: 5 });
+            stairsList.push({ fromFloor: 1, toFloor: 2, gx: 2, zLow: 14, zHigh: 17 });
+            stairsList.push({ fromFloor: 1, toFloor: 2, gx: 20, zLow: 14, zHigh: 17 });
+        }
+
+        // ==========================================
+        // 5. 3D 폐교 월드 & 엘리베이터 & 단서 & 귀신 생성
+        // ==========================================
+        let openCellsByFloor = [[], [], []];
+        let keysList = [];
+        let cluesList = [];
+        let lockersList = [];
+        let doorsList = [];
+        let flickeringLights = [];
+        let exitDoor = null;
+        const remotePlayers = new Map();
+        const pingBeacons = [];
+
+        const elevator = {
+            group: null,
+            doorLeft: null,
+            doorRight: null,
+            outerDoors: [],
+            callButtons: [],
+            panelButtons: [],
+            pos: new THREE.Vector3(),
+            currentY: 0,
+            targetFloor: 0,
+            currentFloor: 0,
+            isMoving: false,
+            doorOpenProgress: 1,
+            doorHoldTimer: 0,
+            shaftMinX: 0,
+            shaftMaxX: 0,
+            shaftMinZ: 0,
+            shaftMaxZ: 0
+        };
+
+        const player = {
+            pos: new THREE.Vector3(),
+            baseY: 0,
+            yaw: 0,
+            pitch: 0,
+            radius: 0.4,
+            eyeHeight: 1.68,
+            walkSpeed: 4.5,
+            sprintSpeed: 7.3,
+            stamina: 100,
+            isExhausted: false,
+            flashlightOn: true,
+            collectedKeys: new Set(),
+            isHiding: false,
+            currentLocker: null,
+            peekYawOffset: 0,
+            bobTimer: 0,
+            isDead: false,
+            isDevouring: false,
+            devourTimer: 0,
+            isEscaped: false,
+            nickname: '생존자'
+        };
+
+        const ghost = {
+            mesh: null,
+            headGroup: null,
+            jawGroup: null,
+            leftArm: null,
+            rightArm: null,
+            leftLeg: null,
+            rightLeg: null,
+            pos: new THREE.Vector3(),
+            baseY: 0,
+            patrolSpeed: 4.1,
+            chaseSpeed: 6.55,
+            state: 'PATROL',
+            targetWaypoint: null,
+            currentZoneIndex: -1,
+            patrolStepsOnCurrentFloor: 0,
+            loseSightTimer: 0,
+            searchTimer: 0,
+            ignorePlayerCooldown: 0,
+            lastKnownTarget: new THREE.Vector3(),
+            lastKnownFloor: 0,
+            animTime: 0,
+            lastStepIndex: -1
+        };
+
+        const STRUCTURED_PATROL_ZONES = [
+            { f: 0, gx: 11, gz: 11, name: '1층 중앙 현관 로비', visitCount: 0, lastVisitedTime: -999 },
+            { f: 0, gx: 11, gz: 8, name: '1층 열쇠방 앞 복도', visitCount: 0, lastVisitedTime: -999 },
+            { f: 0, gx: 4, gz: 10, name: '1층 서측 복도', visitCount: 0, lastVisitedTime: -999 },
+            { f: 0, gx: 18, gz: 10, name: '1층 동측 복도', visitCount: 0, lastVisitedTime: -999 },
+            { f: 0, gx: 6, gz: 7, name: '1층 1-1 교실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 0, gx: 16, gz: 7, name: '1층 1-2 교실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 0, gx: 6, gz: 15, name: '1층 보건실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 0, gx: 16, gz: 15, name: '1층 교무실 내부', visitCount: 0, lastVisitedTime: -999 },
+
+            { f: 1, gx: 2, gz: 11, name: '2층 서측 계단 참', visitCount: 0, lastVisitedTime: -999 },
+            { f: 1, gx: 20, gz: 11, name: '2층 동측 계단 참', visitCount: 0, lastVisitedTime: -999 },
+            { f: 1, gx: 11, gz: 10, name: '2층 중앙 북측 복도', visitCount: 0, lastVisitedTime: -999 },
+            { f: 1, gx: 11, gz: 12, name: '2층 중앙 남측 복도', visitCount: 0, lastVisitedTime: -999 },
+            { f: 1, gx: 6, gz: 7, name: '2층 제1 과학실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 1, gx: 16, gz: 7, name: '2층 제2 과학실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 1, gx: 6, gz: 15, name: '2층 2-1 교실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 1, gx: 16, gz: 15, name: '2층 2-2 교실 내부', visitCount: 0, lastVisitedTime: -999 },
+
+            { f: 2, gx: 2, gz: 11, name: '3층 서측 계단 참', visitCount: 0, lastVisitedTime: -999 },
+            { f: 2, gx: 20, gz: 11, name: '3층 동측 계단 참', visitCount: 0, lastVisitedTime: -999 },
+            { f: 2, gx: 11, gz: 10, name: '3층 중앙 복도', visitCount: 0, lastVisitedTime: -999 },
+            { f: 2, gx: 6, gz: 7, name: '3층 미술실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 2, gx: 16, gz: 7, name: '3층 조소실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 2, gx: 6, gz: 15, name: '3층 3-1 교실 내부', visitCount: 0, lastVisitedTime: -999 },
+            { f: 2, gx: 16, gz: 15, name: '3층 3-2 자료보관실 내부', visitCount: 0, lastVisitedTime: -999 }
+        ];
+
+        function isCellStairOpening(gx, gz, floorIdx, isCeiling) {
+            if (gx === ELEVATOR_GRID.gx && gz === ELEVATOR_GRID.gz) {
+                if (!isCeiling && floorIdx === 0) return false;
+                return true;
+            }
+            for (const st of stairsList) {
+                const matchFloor = isCeiling ? (st.fromFloor === floorIdx) : (st.toFloor === floorIdx);
+                if (matchFloor && st.gx === gx) {
+                    const zMin = Math.min(st.zLow, st.zHigh);
+                    const zMax = Math.max(st.zLow, st.zHigh);
+                    if (gz >= zMin && gz <= zMax) return true;
+                }
+            }
+            return false;
+        }
+
+        function buildWorld(roomSeed) {
+            while (worldGroup.children.length > 0) {
+                worldGroup.remove(worldGroup.children[0]);
+            }
+            remotePlayers.clear();
+            keysList = [];
+            cluesList = [];
+            lockersList = [];
+            doorsList = [];
+            flickeringLights = [];
+            openCellsByFloor = [[], [], []];
+            exitDoor = null;
+
+            buildSchoolLayouts();
+            const mapRng = createSeededRandom(roomSeed || 'SOLO_SCHOOL');
+
+            const wallMatrices = [];
+            const floorMatrices = [];
+            const ceilMatrices = [];
+            const dummy = new THREE.Object3D();
+
+            for (let f = 0; f < NUM_FLOORS; f++) {
+                const grid = floorGrids[f];
+                for (let gz = 0; gz < GRID_SIZE; gz++) {
+                    for (let gx = 0; gx < GRID_SIZE; gx++) {
+                        const pos = gridToWorld(gx, gz, f);
+                        if (grid[gz][gx] === 1) {
+                            dummy.position.set(pos.x, pos.y + FLOOR_HEIGHT / 2, pos.z);
+                            dummy.rotation.set(0, 0, 0);
+                            dummy.scale.set(1, 1, 1);
+                            dummy.updateMatrix();
+                            wallMatrices.push(dummy.matrix.clone());
+                        } else {
+                            openCellsByFloor[f].push({ gx, gz, floor: f, pos, zoneName: zoneNameGrids[f][gz][gx] });
+
+                            if (!isCellStairOpening(gx, gz, f, false)) {
+                                dummy.position.set(pos.x, pos.y + 0.01, pos.z);
+                                dummy.rotation.set(-Math.PI / 2, 0, 0);
+                                dummy.scale.set(1, 1, 1);
+                                dummy.updateMatrix();
+                                floorMatrices.push(dummy.matrix.clone());
+                            }
+                            if (!isCellStairOpening(gx, gz, f, true)) {
+                                dummy.position.set(pos.x, pos.y + FLOOR_HEIGHT - 0.01, pos.z);
+                                dummy.rotation.set(Math.PI / 2, 0, 0);
+                                dummy.scale.set(1, 1, 1);
+                                dummy.updateMatrix();
+                                ceilMatrices.push(dummy.matrix.clone());
+                            }
+                        }
+                    }
+                }
+            }
+
+            const wallInst = new THREE.InstancedMesh(
+                new THREE.BoxGeometry(CELL_SIZE, FLOOR_HEIGHT, CELL_SIZE),
+                new THREE.MeshStandardMaterial({ map: textures.wallTex, roughness: 0.85 }),
+                wallMatrices.length
+            );
+            wallMatrices.forEach((m, i) => wallInst.setMatrixAt(i, m));
+            worldGroup.add(wallInst);
+
+            const floorInst = new THREE.InstancedMesh(
+                new THREE.PlaneGeometry(CELL_SIZE, CELL_SIZE),
+                new THREE.MeshStandardMaterial({ map: textures.floorTex, roughness: 0.9 }),
+                floorMatrices.length
+            );
+            floorMatrices.forEach((m, i) => floorInst.setMatrixAt(i, m));
+            worldGroup.add(floorInst);
+
+            const ceilInst = new THREE.InstancedMesh(
+                new THREE.PlaneGeometry(CELL_SIZE, CELL_SIZE),
+                new THREE.MeshStandardMaterial({ map: textures.ceilTex, roughness: 0.85 }),
+                ceilMatrices.length
+            );
+            ceilMatrices.forEach((m, i) => ceilInst.setMatrixAt(i, m));
+            worldGroup.add(ceilInst);
+
+            buildCorridorLights();
+            buildStaircaseMeshes();
+            buildElevatorSystem();
+            buildClassroomDoors();
+            decorateSchoolRooms();
+            createKeyRoomExitDoor();
+            placeLockers();
+            placeKeysAndClues(mapRng);
+
+            const ghostStartPool = openCellsByFloor[2].filter(c => c.zoneName.includes('복도'));
+            const gPool = ghostStartPool.length > 0 ? ghostStartPool : openCellsByFloor[2];
+            const gCell = gPool[Math.floor(mapRng() * gPool.length)];
+            createGhostEntity(gCell.pos);
+        }
+
+        function buildCorridorLights() {
+            const lightCoords = [
+                { gx: 11, gz: 11 }, { gx: 6, gz: 10 }, { gx: 16, gz: 10 },
+                { gx: 6, gz: 12 }, { gx: 16, gz: 12 }, { gx: 2, gz: 11 }, { gx: 20, gz: 11 }
+            ];
+            for (let f = 0; f < NUM_FLOORS; f++) {
+                lightCoords.forEach((lc, idx) => {
+                    const p = gridToWorld(lc.gx, lc.gz, f);
+                    const isFlicker = (f + idx) % 2 === 1;
+                    const isDeadLight = (f + idx) % 4 === 0 && !(lc.gx === 11 && f === 0);
+                    const tube = new THREE.Mesh(
+                        new THREE.BoxGeometry(1.4, 0.08, 0.35),
+                        new THREE.MeshBasicMaterial({ color: isDeadLight ? 0x27272a : (isFlicker ? 0x71717a : 0xd4d4d8) })
+                    );
+                    tube.position.set(p.x, p.y + FLOOR_HEIGHT - 0.05, p.z);
+                    worldGroup.add(tube);
+
+                    if (!isDeadLight) {
+                        const baseInt = (lc.gx === 11 && f === 0) ? 0.72 : 0.45;
+                        const ptLight = new THREE.PointLight(0xd4d4d8, baseInt, 11.5, 1.8);
+                        ptLight.position.set(p.x, p.y + FLOOR_HEIGHT - 0.35, p.z);
+                        worldGroup.add(ptLight);
+
+                        if (isFlicker) {
+                            flickeringLights.push({ light: ptLight, mesh: tube, baseIntensity: baseInt });
+                        }
+                    }
+                });
+            }
+        }
+
+        function buildStaircaseMeshes() {
+            const stepMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.75 });
+            const landingMat = new THREE.MeshStandardMaterial({ color: 0x64646e, roughness: 0.7 });
+            const railMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.7, roughness: 0.3 });
+
+            for (const st of stairsList) {
+                const startPos = gridToWorld(st.gx, st.zLow, st.fromFloor);
+                const endPos = gridToWorld(st.gx, st.zHigh, st.toFloor);
+                const steps = 18;
+
+                for (let i = 0; i <= steps; i++) {
+                    const t = i / steps;
+                    const sx = startPos.x;
+                    const sy = startPos.y + t * FLOOR_HEIGHT;
+                    const sz = startPos.z + (endPos.z - startPos.z) * t;
+
+                    const stepMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(CELL_SIZE * 0.96, 0.34, Math.abs(endPos.z - startPos.z) / steps + 0.22),
+                        stepMat
+                    );
+                    stepMesh.position.set(sx, sy + 0.14, sz);
+                    worldGroup.add(stepMesh);
+                }
+
+                const dirSign = Math.sign(endPos.z - startPos.z);
+                const bridgeMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(CELL_SIZE * 0.98, 0.35, CELL_SIZE * 1.15),
+                    landingMat
+                );
+                bridgeMesh.position.set(endPos.x, endPos.y - 0.15, endPos.z + dirSign * (CELL_SIZE * 0.45));
+                worldGroup.add(bridgeMesh);
+
+                const midZ = (startPos.z + endPos.z) / 2;
+                const midY = startPos.y + FLOOR_HEIGHT / 2 + 0.85;
+                const slopeLen = Math.hypot(endPos.z - startPos.z, FLOOR_HEIGHT);
+                const slopeAngle = Math.atan2(FLOOR_HEIGHT, endPos.z - startPos.z);
+
+                [-1, 1].forEach(side => {
+                    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, slopeLen), railMat);
+                    rail.position.set(startPos.x + side * (CELL_SIZE * 0.45), midY, midZ);
+                    rail.rotation.x = -slopeAngle;
+                    worldGroup.add(rail);
+
+                    const topGuard = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, Math.abs(endPos.z - startPos.z) + CELL_SIZE * 0.45), railMat);
+                    topGuard.position.set(startPos.x + side * (CELL_SIZE * 0.47), endPos.y + 0.52, midZ);
+                    worldGroup.add(topGuard);
+                });
+            }
+        }
+
+        function buildElevatorSystem() {
+            const basePos = gridToWorld(ELEVATOR_GRID.gx, ELEVATOR_GRID.gz, 0);
+            elevator.pos.copy(basePos);
+            elevator.currentY = 0;
+            elevator.targetFloor = 0;
+            elevator.currentFloor = 0;
+            elevator.isMoving = false;
+            elevator.doorOpenProgress = 1;
+            elevator.doorHoldTimer = 2.0;
+            elevator.outerDoors = [];
+            elevator.callButtons = [];
+            elevator.panelButtons = [];
+
+            const halfW = CELL_SIZE * 0.46;
+            elevator.shaftMinX = basePos.x - halfW;
+            elevator.shaftMaxX = basePos.x + halfW;
+            elevator.shaftMinZ = basePos.z - halfW;
+            elevator.shaftMaxZ = basePos.z + halfW;
+
+            const steelMat = new THREE.MeshStandardMaterial({ color: 0x27272a, metalness: 0.75, roughness: 0.35 });
+            const cageBarMat = new THREE.MeshStandardMaterial({ color: 0x71717a, metalness: 0.85, roughness: 0.25 });
+            const floorMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.65 });
+            const btnMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xca8a04, emissiveIntensity: 0.8 });
+
+            const carGroup = new THREE.Group();
+            carGroup.position.set(basePos.x, 0, basePos.z);
+
+            const carFloor = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE * 0.9, 0.22, CELL_SIZE * 0.9), floorMat);
+            carFloor.position.y = 0.08;
+            const carCeil = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE * 0.9, 0.2, CELL_SIZE * 0.9), steelMat);
+            carCeil.position.y = 3.15;
+
+            const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.1, CELL_SIZE * 0.88), steelMat);
+            backWall.position.set(-halfW + 0.06, 1.55, 0);
+            const leftWall = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE * 0.88, 3.1, 0.12), steelMat);
+            leftWall.position.set(0, 1.55, -halfW + 0.06);
+            const rightWall = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE * 0.88, 3.1, 0.12), steelMat);
+            rightWall.position.set(0, 1.55, halfW - 0.06);
+
+            const carLight = new THREE.PointLight(0xf4f4f5, 1.35, 7.5);
+            carLight.position.set(0, 2.75, 0);
+
+            const doorLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.85, CELL_SIZE * 0.42), cageBarMat);
+            doorLeft.position.set(halfW - 0.06, 1.45, -CELL_SIZE * 0.21);
+            const doorRight = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.85, CELL_SIZE * 0.42), cageBarMat);
+            doorRight.position.set(halfW - 0.06, 1.45, CELL_SIZE * 0.21);
+
+            carGroup.add(carFloor, carCeil, backWall, leftWall, rightWall, carLight, doorLeft, doorRight);
+
+            const panelBox = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.42), steelMat);
+            panelBox.position.set(halfW - 0.22, 1.35, -halfW + 0.34);
+            carGroup.add(panelBox);
+
+            [0, 1, 2].forEach(fIdx => {
+                const btnMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.2, 0.22), btnMat.clone());
+                btnMesh.position.set(halfW - 0.28, 1.05 + fIdx * 0.28, -halfW + 0.34);
+                carGroup.add(btnMesh);
+
+                const lbl = new THREE.Mesh(
+                    new THREE.PlaneGeometry(0.24, 0.14),
+                    new THREE.MeshBasicMaterial({ map: createSignTexture(`${fIdx + 1}F`, 'FLOOR'), side: THREE.DoubleSide })
+                );
+                lbl.position.set(halfW - 0.33, 1.05 + fIdx * 0.28, -halfW + 0.34);
+                lbl.rotation.y = -Math.PI / 2;
+                carGroup.add(lbl);
+
+                elevator.panelButtons.push({ floor: fIdx, mesh: btnMesh });
+            });
+
+            worldGroup.add(carGroup);
+            elevator.group = carGroup;
+            elevator.doorLeft = doorLeft;
+            elevator.doorRight = doorRight;
+
+            for (let f = 0; f < NUM_FLOORS; f++) {
+                const fy = f * FLOOR_HEIGHT;
+                const hallSign = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.1, 0.48, 1.45),
+                    new THREE.MeshBasicMaterial({ map: createSignTexture('ELEVATOR', `${f + 1}F 승강장`) })
+                );
+                hallSign.position.set(basePos.x + halfW + 0.12, fy + 3.15, basePos.z);
+                worldGroup.add(hallSign);
+
+                const oDoorL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.9, CELL_SIZE * 0.44), cageBarMat);
+                oDoorL.position.set(basePos.x + halfW + 0.08, fy + 1.45, basePos.z - CELL_SIZE * 0.22);
+                const oDoorR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.9, CELL_SIZE * 0.44), cageBarMat);
+                oDoorR.position.set(basePos.x + halfW + 0.08, fy + 1.45, basePos.z + CELL_SIZE * 0.22);
+                worldGroup.add(oDoorL, oDoorR);
+                elevator.outerDoors.push({ floor: f, left: oDoorL, right: oDoorR, baseZ: basePos.z });
+
+                const callBox = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.28), steelMat);
+                callBox.position.set(basePos.x + halfW + 0.14, fy + 1.35, basePos.z + halfW - 0.18);
+                const callBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 12), btnMat.clone());
+                callBtn.rotation.z = Math.PI / 2;
+                callBtn.position.set(basePos.x + halfW + 0.2, fy + 1.35, basePos.z + halfW - 0.18);
+                worldGroup.add(callBox, callBtn);
+
+                elevator.callButtons.push({
+                    floor: f,
+                    pos: new THREE.Vector3(basePos.x + halfW + 0.45, fy + 1.35, basePos.z + halfW - 0.18),
+                    mesh: callBtn
+                });
+            }
+        }
+
+        function buildClassroomDoors() {
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.7 });
+            const leafMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.55, metalness: 0.2 });
+            const glassMat = new THREE.MeshStandardMaterial({ color: 0xa1a1aa, transparent: true, opacity: 0.42 });
+            const knobMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, metalness: 0.85 });
+
+            const doorSpecs = [
+                { gx: 9, gz: 7, labels: ['1-1 교실', '제1 과학실', '미술실'] },
+                { gx: 13, gz: 7, labels: ['1-2 교실', '제2 과학실', '조소실'] },
+                { gx: 9, gz: 15, labels: ['보건실', '2-1 교실', '3-1 교실'] },
+                { gx: 13, gz: 15, labels: ['교무실', '2-2 교실', '3-2 자료보관실'] }
+            ];
+
+            for (let f = 0; f < NUM_FLOORS; f++) {
+                doorSpecs.forEach((ds, idx) => {
+                    const wp = gridToWorld(ds.gx, ds.gz, f);
+                    const doorId = `door_${f}_${idx}`;
+                    const doorW = 1.45;
+                    const doorH = 2.65;
+                    const sideW = (CELL_SIZE - doorW) / 2;
+
+                    const wallContainer = new THREE.Group();
+                    wallContainer.position.set(wp.x, wp.y, wp.z);
+
+                    const leftJamb = new THREE.Mesh(new THREE.BoxGeometry(0.32, FLOOR_HEIGHT, sideW), frameMat);
+                    leftJamb.position.set(0, FLOOR_HEIGHT / 2, -(doorW / 2 + sideW / 2));
+                    const rightJamb = new THREE.Mesh(new THREE.BoxGeometry(0.32, FLOOR_HEIGHT, sideW), frameMat);
+                    rightJamb.position.set(0, FLOOR_HEIGHT / 2, (doorW / 2 + sideW / 2));
+                    const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.32, FLOOR_HEIGHT - doorH, doorW), frameMat);
+                    lintel.position.set(0, doorH + (FLOOR_HEIGHT - doorH) / 2, 0);
+                    wallContainer.add(leftJamb, rightJamb, lintel);
+
+                    const signMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.08, 0.36, 1.15),
+                        new THREE.MeshBasicMaterial({ map: createSignTexture(ds.labels[f], `${f + 1}F`) })
+                    );
+                    signMesh.position.set(0, doorH + 0.42, 0);
+                    wallContainer.add(signMesh);
+                    worldGroup.add(wallContainer);
+
+                    const hingePivot = new THREE.Group();
+                    hingePivot.position.set(wp.x, wp.y, wp.z - doorW / 2);
+
+                    const leafMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH - 0.04, doorW - 0.04), leafMat);
+                    leafMesh.position.set(0, doorH / 2, doorW / 2);
+                    const winMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.85, 0.55), glassMat);
+                    winMesh.position.set(0, 1.78, doorW / 2);
+                    const knobMesh = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), knobMat);
+                    knobMesh.position.set(0, 1.05, doorW - 0.22);
+
+                    hingePivot.add(leafMesh, winMesh, knobMesh);
+                    worldGroup.add(hingePivot);
+
+                    doorsList.push({
+                        id: doorId,
+                        floor: f,
+                        centerPos: new THREE.Vector3(wp.x, wp.y, wp.z),
+                        pivot: hingePivot,
+                        isOpen: false,
+                        currentAngle: 0,
+                        targetAngle: 0,
+                        label: ds.labels[f]
+                    });
+                });
+            }
+        }
+
+        function decorateSchoolRooms() {
+            const woodMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.65 });
+            const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.45, metalness: 0.45 });
+            const whitePlasterMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, roughness: 0.45 });
+            const boardMat = new THREE.MeshStandardMaterial({ color: 0x141917, roughness: 0.55 });
+            const boardFrameMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.6 });
+
+            // 1) 모든 일반 교실 (1-1, 1-2, 2-1, 2-2, 3-1) 책걸상 + 칠판 + 교탁 + 뒷게시판 + 청소함 풀세팅
+            const classroomRooms = [
+                { f: 0, xStart: 5, xEnd: 7, zStart: 6, zEnd: 8, frontZ: 5, backZ: 8, boardGx: 6 },
+                { f: 0, xStart: 15, xEnd: 17, zStart: 6, zEnd: 8, frontZ: 5, backZ: 8, boardGx: 16 },
+                { f: 1, xStart: 5, xEnd: 7, zStart: 14, zEnd: 16, frontZ: 17, backZ: 14, boardGx: 6 },
+                { f: 1, xStart: 15, xEnd: 17, zStart: 14, zEnd: 16, frontZ: 17, backZ: 14, boardGx: 16 },
+                { f: 2, xStart: 5, xEnd: 7, zStart: 14, zEnd: 16, frontZ: 17, backZ: 14, boardGx: 6 }
+            ];
+            for (const room of classroomRooms) {
+                const faceSign = room.frontZ < room.backZ ? -1 : 1;
+                // 학생용 책상 & 의자 배열
+                for (let gz = room.zStart; gz <= room.zEnd; gz++) {
+                    for (let gx = room.xStart; gx <= room.xEnd; gx++) {
+                        const p = gridToWorld(gx, gz, room.f);
+                        const desk = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.74, 0.76), woodMat);
+                        desk.position.set(p.x, p.y + 0.37, p.z);
+                        const deskDrawer = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.16, 0.64), darkMetalMat);
+                        deskDrawer.position.set(p.x, p.y + 0.63, p.z);
+                        const chair = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.45, 0.54), darkMetalMat);
+                        chair.position.set(p.x, p.y + 0.225, p.z - faceSign * 0.66);
+                        const chairBack = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.42, 0.06), woodMat);
+                        chairBack.position.set(p.x, p.y + 0.62, p.z - faceSign * 0.9);
+                        worldGroup.add(desk, deskDrawer, chair, chairBack);
+                    }
+                }
+
+                // 칠판, 분필 받침대, 교탁
+                const frontPos = gridToWorld(room.boardGx, room.frontZ, room.f);
+                const wallZ = frontPos.z + faceSign * (CELL_SIZE / 2 - 0.1);
+                const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(4.5, 1.55, 0.08), boardFrameMat);
+                boardFrame.position.set(frontPos.x, frontPos.y + 1.88, wallZ);
+                const board = new THREE.Mesh(new THREE.BoxGeometry(4.3, 1.38, 0.1), boardMat);
+                board.position.set(frontPos.x, frontPos.y + 1.88, wallZ - faceSign * 0.02);
+                const chalkTray = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.06, 0.16), boardFrameMat);
+                chalkTray.position.set(frontPos.x, frontPos.y + 1.16, wallZ - faceSign * 0.08);
+                const podium = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.96, 0.72), woodMat);
+                podium.position.set(frontPos.x, frontPos.y + 0.48, frontPos.z - faceSign * 0.35);
+                worldGroup.add(boardFrame, board, chalkTray, podium);
+
+                // 교실 뒤편 게시판 & 청소도구함
+                const backPos = gridToWorld(room.boardGx, room.backZ, room.f);
+                const backWallZ = backPos.z - faceSign * (CELL_SIZE / 2 - 0.1);
+                const noticeBoard = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.25, 0.07), woodMat);
+                noticeBoard.position.set(backPos.x, backPos.y + 1.75, backWallZ);
+                const broomBoxPos = gridToWorld(room.boardGx === 6 ? 4 : 18, room.backZ, room.f);
+                const broomCabinet = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.15, 0.65), darkMetalMat);
+                broomCabinet.position.set(broomBoxPos.x, broomBoxPos.y + 1.075, broomBoxPos.z);
+                worldGroup.add(noticeBoard, broomCabinet);
+            }
+
+            // 1층 보건실 & 교무실 가구
+            for (let gz = 14; gz <= 16; gz++) {
+                const medP = gridToWorld(5, gz, 0);
+                const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.52, 0.92), darkMetalMat);
+                bedFrame.position.set(medP.x, medP.y + 0.26, medP.z);
+                const mattress = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.16, 0.86), whitePlasterMat);
+                mattress.position.set(medP.x, medP.y + 0.58, medP.z);
+                worldGroup.add(bedFrame, mattress);
+
+                const offP = gridToWorld(16, gz, 0);
+                const officeDesk = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.78, 1.1), woodMat);
+                officeDesk.position.set(offP.x, offP.y + 0.39, offP.z);
+                worldGroup.add(officeDesk);
+            }
+
+            // 2층 제1·제2 과학실 실험대 & 인체 해골
+            [6, 16].forEach(gx => {
+                for (let gz = 6; gz <= 8; gz++) {
+                    const p = gridToWorld(gx, gz, 1);
+                    const labTable = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.85, 1.1), darkMetalMat);
+                    labTable.position.set(p.x, p.y + 0.425, p.z);
+                    const beaker = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.32, 10), whitePlasterMat);
+                    beaker.position.set(p.x - 0.5, p.y + 1.01, p.z);
+                    worldGroup.add(labTable, beaker);
+                }
+                const skelPos = gridToWorld(gx === 6 ? 4 : 18, 5, 1);
+                const skull = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 10), whitePlasterMat);
+                skull.position.set(skelPos.x, skelPos.y + 1.82, skelPos.z);
+                const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.65, 8), whitePlasterMat);
+                spine.position.set(skelPos.x, skelPos.y + 0.9, skelPos.z);
+                worldGroup.add(skull, spine);
+            });
+
+            // 3층 미술실 & 조소실 & 자료보관실
+            [6, 16].forEach(gx => {
+                for (let gz = 6; gz <= 8; gz++) {
+                    const p = gridToWorld(gx, gz, 2);
+                    const easel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.75, 0.12), woodMat);
+                    easel.position.set(p.x, p.y + 0.88, p.z);
+                    easel.rotation.x = -0.18;
+                    const canvasBoard = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.06), whitePlasterMat);
+                    canvasBoard.position.set(p.x, p.y + 1.25, p.z + 0.1);
+                    canvasBoard.rotation.x = -0.18;
+                    worldGroup.add(easel, canvasBoard);
+                }
+                const bustPos = gridToWorld(gx === 6 ? 4 : 18, 5, 2);
+                const ped = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.1, 0.75), darkMetalMat);
+                ped.position.set(bustPos.x, bustPos.y + 0.55, bustPos.z);
+                const bust = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 12), whitePlasterMat);
+                bust.scale.set(0.85, 1.35, 0.9);
+                bust.position.set(bustPos.x, bustPos.y + 1.45, bustPos.z);
+                worldGroup.add(ped, bust);
+            });
+
+            for (let gz = 14; gz <= 16; gz++) {
+                const shelfP = gridToWorld(16, gz, 2);
+                const shelf = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 0.65), darkMetalMat);
+                shelf.position.set(shelfP.x, shelfP.y + 1.1, shelfP.z);
+                worldGroup.add(shelf);
+            }
+
+            // 복도 실내화 신발장 (1층 현관 및 각 층 교실 출입구 옆 복도 배치)
+            buildShoeRacks(woodMat, darkMetalMat, whitePlasterMat);
+        }
+
+        function buildShoeRacks(woodMat, darkMetalMat, shoeMat) {
+            const shoeRackSpots = [
+                // 1층 현관 로비 대형 실내화장
+                { f: 0, gx: 10, gz: 13, yaw: Math.PI },
+                { f: 0, gx: 12, gz: 13, yaw: Math.PI },
+                // 각 층 교실 밖 복도 신발장
+                { f: 0, gx: 8, gz: 10, yaw: 0 },
+                { f: 0, gx: 14, gz: 10, yaw: 0 },
+                { f: 1, gx: 8, gz: 10, yaw: 0 },
+                { f: 1, gx: 14, gz: 10, yaw: 0 },
+                { f: 2, gx: 8, gz: 10, yaw: 0 },
+                { f: 2, gx: 14, gz: 10, yaw: 0 }
+            ];
+
+            shoeRackSpots.forEach(sp => {
+                const center = gridToWorld(sp.gx, sp.gz, sp.f);
+                const backDir = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), sp.yaw);
+                const rackPos = center.clone().addScaledVector(backDir, CELL_SIZE / 2 - 0.34);
+
+                const rackGroup = new THREE.Group();
+                rackGroup.position.set(rackPos.x, sp.f * FLOOR_HEIGHT, rackPos.z);
+                rackGroup.rotation.y = sp.yaw;
+
+                const rackW = 2.1;
+                const rackH = 1.25;
+                const rackD = 0.44;
+
+                const frameTop = new THREE.Mesh(new THREE.BoxGeometry(rackW, 0.06, rackD), woodMat);
+                frameTop.position.y = rackH;
+                const frameBot = new THREE.Mesh(new THREE.BoxGeometry(rackW, 0.08, rackD), woodMat);
+                frameBot.position.y = 0.04;
+                const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.06, rackH, rackD), woodMat);
+                sideL.position.set(-rackW / 2 + 0.03, rackH / 2, 0);
+                const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.06, rackH, rackD), woodMat);
+                sideR.position.set(rackW / 2 - 0.03, rackH / 2, 0);
+                rackGroup.add(frameTop, frameBot, sideL, sideR);
+
+                // 3단 선반 + 칸막이 + 흰색 실내화 쌍
+                for (let row = 1; row <= 3; row++) {
+                    const sy = row * 0.3;
+                    const shelf = new THREE.Mesh(new THREE.BoxGeometry(rackW - 0.08, 0.04, rackD - 0.04), woodMat);
+                    shelf.position.y = sy;
+                    rackGroup.add(shelf);
+
+                    for (let col = -2; col <= 2; col++) {
+                        const sx = col * 0.38;
+                        const div = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.28, rackD - 0.06), darkMetalMat);
+                        div.position.set(sx + 0.19, sy + 0.15, 0);
+                        rackGroup.add(div);
+
+                        // 칸마다 한 켤레의 실내화 배치 (일부 빈 칸 연출)
+                        if ((row + col + sp.f) % 4 !== 0) {
+                            const shoeL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.25), shoeMat);
+                            shoeL.position.set(sx - 0.05, sy + 0.05, 0.02);
+                            const shoeR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.25), shoeMat);
+                            shoeR.position.set(sx + 0.06, sy + 0.05, 0.02);
+                            rackGroup.add(shoeL, shoeR);
+                        }
+                    }
+                }
+
+                worldGroup.add(rackGroup);
+            });
+        }
+
+        function createKeyRoomExitDoor() {
+            const p = gridToWorld(11, 7, 0);
+            const group = new THREE.Group();
+            group.position.set(p.x, p.y, p.z - CELL_SIZE / 2);
+
+            const gateMat = new THREE.MeshStandardMaterial({ color: 0x27272a, metalness: 0.75, roughness: 0.35 });
+            const gateWidth = CELL_SIZE * 3;
+            const mainGate = new THREE.Mesh(new THREE.BoxGeometry(gateWidth, FLOOR_HEIGHT - 0.1, 0.28), gateMat);
+            mainGate.position.set(0, FLOOR_HEIGHT / 2, 0);
+
+            const signMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(2.6, 0.65, 0.16),
+                new THREE.MeshBasicMaterial({ map: createSignTexture('열쇠방 (EXIT)', 'KEYS 0/5') })
+            );
+            signMesh.position.set(0, 3.25, 0.2);
+
+            const exitLight = new THREE.PointLight(0xffffff, 1.6, 12);
+            exitLight.position.set(0, 3.1, 0.8);
+
+            group.add(mainGate, signMesh, exitLight);
+            worldGroup.add(group);
+
+            exitDoor = {
+                mesh: group,
+                pos: new THREE.Vector3(p.x, p.y, p.z - CELL_SIZE / 2),
+                isUnlocked: false
+            };
+        }
+
+        function placeLockers() {
+            const lockerMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, metalness: 0.65, roughness: 0.45 });
+            const darkMat = new THREE.MeshBasicMaterial({ color: 0x050505 });
+
+            // 교실 밖 복도 벽면 사물함 열 + 교실 내부 은신 사물함
+            const lockerSpots = [
+                // 1층 복도 사물함 (교실 입구 옆 복도)
+                { f: 0, gx: 4, gz: 10, yaw: 0 }, { f: 0, gx: 5, gz: 10, yaw: 0 }, { f: 0, gx: 7, gz: 10, yaw: 0 },
+                { f: 0, gx: 15, gz: 10, yaw: 0 }, { f: 0, gx: 17, gz: 10, yaw: 0 }, { f: 0, gx: 18, gz: 10, yaw: 0 },
+                { f: 0, gx: 4, gz: 12, yaw: Math.PI }, { f: 0, gx: 7, gz: 12, yaw: Math.PI },
+                { f: 0, gx: 15, gz: 12, yaw: Math.PI }, { f: 0, gx: 18, gz: 12, yaw: Math.PI },
+                // 1층 교실 내부 사물함
+                { f: 0, gx: 4, gz: 6, yaw: -Math.PI / 2 }, { f: 0, gx: 18, gz: 6, yaw: Math.PI / 2 },
+                { f: 0, gx: 4, gz: 16, yaw: -Math.PI / 2 }, { f: 0, gx: 18, gz: 16, yaw: Math.PI / 2 },
+
+                // 2층 복도 사물함
+                { f: 1, gx: 4, gz: 10, yaw: 0 }, { f: 1, gx: 5, gz: 10, yaw: 0 }, { f: 1, gx: 7, gz: 10, yaw: 0 },
+                { f: 1, gx: 15, gz: 10, yaw: 0 }, { f: 1, gx: 17, gz: 10, yaw: 0 }, { f: 1, gx: 18, gz: 10, yaw: 0 },
+                { f: 1, gx: 4, gz: 12, yaw: Math.PI }, { f: 1, gx: 7, gz: 12, yaw: Math.PI },
+                { f: 1, gx: 15, gz: 12, yaw: Math.PI }, { f: 1, gx: 18, gz: 12, yaw: Math.PI },
+                // 2층 교실 내부 사물함
+                { f: 1, gx: 4, gz: 6, yaw: -Math.PI / 2 }, { f: 1, gx: 18, gz: 6, yaw: Math.PI / 2 },
+                { f: 1, gx: 4, gz: 16, yaw: -Math.PI / 2 }, { f: 1, gx: 18, gz: 16, yaw: Math.PI / 2 },
+
+                // 3층 복도 사물함
+                { f: 2, gx: 4, gz: 10, yaw: 0 }, { f: 2, gx: 5, gz: 10, yaw: 0 }, { f: 2, gx: 7, gz: 10, yaw: 0 },
+                { f: 2, gx: 15, gz: 10, yaw: 0 }, { f: 2, gx: 17, gz: 10, yaw: 0 }, { f: 2, gx: 18, gz: 10, yaw: 0 },
+                { f: 2, gx: 4, gz: 12, yaw: Math.PI }, { f: 2, gx: 7, gz: 12, yaw: Math.PI },
+                { f: 2, gx: 15, gz: 12, yaw: Math.PI }, { f: 2, gx: 18, gz: 12, yaw: Math.PI },
+                // 3층 교실 내부 사물함
+                { f: 2, gx: 4, gz: 6, yaw: -Math.PI / 2 }, { f: 2, gx: 18, gz: 6, yaw: Math.PI / 2 },
+                { f: 2, gx: 4, gz: 16, yaw: -Math.PI / 2 }, { f: 2, gx: 18, gz: 16, yaw: Math.PI / 2 }
+            ];
+
+            lockerSpots.forEach((sp, idx) => {
+                const cellCenter = gridToWorld(sp.gx, sp.gz, sp.f);
+                const backDir = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), sp.yaw);
+                const forwardDir = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), sp.yaw);
+                const lockerPos = cellCenter.clone().addScaledVector(backDir, CELL_SIZE / 2 - 0.5);
+
+                const group = new THREE.Group();
+                group.position.set(lockerPos.x, sp.f * FLOOR_HEIGHT, lockerPos.z);
+                group.rotation.y = sp.yaw;
+
+                // 뒷판·좌우측판·상판·문틀만 생성하고 카메라 위치(앞면 살창 높이)는 열어두어 은신 시 바깥이 선명하게 보이도록 구성
+                const backPanel = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.35, 0.06), lockerMat);
+                backPanel.position.set(0, 1.175, -0.4);
+                const leftPanel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.35, 0.85), lockerMat);
+                leftPanel.position.set(-0.5, 1.175, 0);
+                const rightPanel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.35, 0.85), lockerMat);
+                rightPanel.position.set(0.5, 1.175, 0);
+                const topPanel = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.06, 0.85), lockerMat);
+                topPanel.position.set(0, 2.32, 0);
+                const doorBottom = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.48, 0.05), lockerMat);
+                doorBottom.position.set(0, 0.74, 0.41);
+                const doorTop = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.42, 0.05), lockerMat);
+                doorTop.position.set(0, 2.12, 0.41);
+                const slitFrame = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.04, 0.06), darkMat);
+                slitFrame.position.set(0, 1.5, 0.41);
+
+                group.add(backPanel, leftPanel, rightPanel, topPanel, doorBottom, doorTop, slitFrame);
+                worldGroup.add(group);
+
+                // 카메라를 사물함 앞문 살창 바로 안쪽(z=+0.34)에 배치해 바깥 복도가 가려지지 않고 실시간으로 보이도록 설정
+                const peekCamPos = lockerPos.clone().addScaledVector(forwardDir, 0.34);
+                peekCamPos.y = sp.f * FLOOR_HEIGHT + 1.68;
+
+                lockersList.push({
+                    id: idx,
+                    floor: sp.f,
+                    insidePos: peekCamPos,
+                    outsidePos: lockerPos.clone().addScaledVector(forwardDir, 1.05),
+                    yaw: sp.yaw
+                });
+            });
+        }
+
+        function placeKeysAndClues(rng) {
+            const keyMat = new THREE.MeshStandardMaterial({
+                color: 0xfde047,
+                emissive: 0xca8a04,
+                emissiveIntensity: 0.85,
+                metalness: 0.9,
+                roughness: 0.2
+            });
+
+            const roomTargets = [
+                { f: 0, gx: 6, gz: 6, label: '1층 1-1 교실 창가 책상 근처' },
+                { f: 0, gx: 16, gz: 6, label: '1층 1-2 교실 칠판 앞쪽' },
+                { f: 0, gx: 6, gz: 16, label: '1층 보건실 간이침대 옆' },
+                { f: 0, gx: 16, gz: 16, label: '1층 교무실 서류 캐비닛 사이' },
+                { f: 1, gx: 6, gz: 6, label: '2층 제1 과학실 실험대 위' },
+                { f: 1, gx: 16, gz: 6, label: '2층 제2 과학실 약품 선반 앞' },
+                { f: 1, gx: 6, gz: 16, label: '2층 2-1 교실 뒷자리 책상' },
+                { f: 1, gx: 16, gz: 16, label: '2층 2-2 교실 교탁 옆' },
+                { f: 2, gx: 6, gz: 6, label: '3층 미술실 이젤 사이' },
+                { f: 2, gx: 16, gz: 6, label: '3층 조소실 석고 흉상 뒤편' },
+                { f: 2, gx: 6, gz: 16, label: '3층 3-1 교실 칠판 아래' },
+                { f: 2, gx: 16, gz: 16, label: '3층 3-2 자료보관실 선반 구석' }
+            ];
+
+            const shuffled = [...roomTargets];
+            for (let i = shuffled.length - 1; i > 0; i--) {
+                const j = Math.floor(rng() * (i + 1));
+                [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+            }
+            const chosenRooms = shuffled.slice(0, TOTAL_KEYS_REQUIRED);
+
+            chosenRooms.forEach((room, idx) => {
+                const wp = gridToWorld(room.gx, room.gz, room.f);
+                const keyGroup = new THREE.Group();
+                keyGroup.position.set(wp.x, wp.y + 1.08, wp.z);
+
+                const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.042, 8, 16), keyMat);
+                const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.38, 8), keyMat);
+                shaft.position.y = -0.28;
+                const bit1 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.05, 0.04), keyMat);
+                bit1.position.set(0.065, -0.38, 0);
+                const bit2 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.05, 0.04), keyMat);
+                bit2.position.set(0.065, -0.46, 0);
+
+                const glow = new THREE.PointLight(0xfef08a, 1.05, 5.5);
+                keyGroup.add(ring, shaft, bit1, bit2, glow);
+                worldGroup.add(keyGroup);
+
+                keysList.push({
+                    id: idx,
+                    mesh: keyGroup,
+                    pos: keyGroup.position.clone(),
+                    baseY: wp.y,
+                    collected: false,
+                    roomLabel: room.label
+                });
+            });
+
+            // 모든 단서 메모를 복도가 아닌 12개 교실 안쪽 교탁/책상 위에 배치
+            const noteMat = new THREE.MeshStandardMaterial({
+                color: 0xfef9c3,
+                emissive: 0xa16207,
+                emissiveIntensity: 0.65,
+                roughness: 0.35
+            });
+            const clueSpots = [
+                { f: 0, gx: 6, gz: 5, yOff: 1.02 },  // 1-1 교실 교탁 위
+                { f: 0, gx: 16, gz: 5, yOff: 1.02 }, // 1-2 교실 교탁 위
+                { f: 0, gx: 6, gz: 15, yOff: 0.72 }, // 보건실 안쪽 침대/테이블 위
+                { f: 0, gx: 16, gz: 15, yOff: 0.84 },// 교무실 책상 위
+                { f: 1, gx: 6, gz: 6, yOff: 0.91 },  // 제1 과학실 실험대 위
+                { f: 1, gx: 16, gz: 6, yOff: 0.91 }, // 제2 과학실 실험대 위
+                { f: 1, gx: 6, gz: 16, yOff: 0.79 }, // 2-1 교실 앞줄 책상 위
+                { f: 1, gx: 16, gz: 16, yOff: 0.79 },// 2-2 교실 앞줄 책상 위
+                { f: 2, gx: 6, gz: 7, yOff: 0.95 },  // 미술실 중앙 이젤 옆
+                { f: 2, gx: 16, gz: 7, yOff: 0.95 }, // 조소실 중앙
+                { f: 2, gx: 6, gz: 16, yOff: 0.79 }, // 3-1 교실 앞줄 책상 위
+                { f: 2, gx: 16, gz: 15, yOff: 0.95 } // 3-2 자료보관실 선반 앞
+            ];
+
+            clueSpots.forEach((cs, idx) => {
+                const cp = gridToWorld(cs.gx, cs.gz, cs.f);
+                const clueGroup = new THREE.Group();
+                clueGroup.position.set(cp.x + 0.25, cp.y + cs.yOff, cp.z);
+
+                const paper = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.03, 0.48), noteMat);
+                paper.rotation.y = (idx % 4) * 0.45;
+                const clueGlow = new THREE.PointLight(0xfef08a, 0.75, 3.6);
+                clueGlow.position.y = 0.35;
+
+                clueGroup.add(paper, clueGlow);
+                worldGroup.add(clueGroup);
+
+                cluesList.push({
+                    id: idx,
+                    mesh: clueGroup,
+                    pos: clueGroup.position.clone(),
+                    baseY: cp.y,
+                    yOff: cs.yOff,
+                    targetKeyIndex: idx % TOTAL_KEYS_REQUIRED
+                });
+            });
+        }
+
+        function createGhostEntity(startPos) {
+            const group = new THREE.Group();
+            group.position.copy(startPos);
+
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0x111113, roughness: 0.92, metalness: 0.1 });
+            const boneMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.4 });
+            const voidMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+            const pupilMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const hairMat = new THREE.MeshBasicMaterial({ color: 0x050505, side: THREE.DoubleSide });
+            const coatMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.95, side: THREE.DoubleSide });
+
+            const bodyPivot = new THREE.Group();
+            bodyPivot.position.y = 1.25;
+            bodyPivot.rotation.x = 0.24;
+            group.add(bodyPivot);
+
+            const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.11, 1.38, 10), skinMat);
+            torso.position.y = 0.52;
+            bodyPivot.add(torso);
+
+            const tatterLeft = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.45, 6), coatMat);
+            tatterLeft.position.set(-0.14, 0.05, -0.05);
+            tatterLeft.rotation.z = 0.14;
+            const tatterRight = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.45, 6), coatMat);
+            tatterRight.position.set(0.14, 0.05, -0.05);
+            tatterRight.rotation.z = -0.14;
+            bodyPivot.add(tatterLeft, tatterRight);
+
+            for (let i = 0; i < 6; i++) {
+                const spine = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 5), boneMat);
+                spine.position.set(0, 0.1 + i * 0.19, -0.16);
+                spine.rotation.x = -Math.PI / 2.2;
+                bodyPivot.add(spine);
+            }
+
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 1.35, 0.18);
+            const skull = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 14), skinMat);
+            skull.scale.set(0.84, 1.35, 0.95);
+            headGroup.add(skull);
+
+            for (let h = 0; h < 10; h++) {
+                const ang = (h / 10) * Math.PI * 2;
+                const strand = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 0.72), hairMat);
+                strand.position.set(Math.cos(ang) * 0.19, -0.08, Math.sin(ang) * 0.19 - 0.03);
+                strand.rotation.y = ang;
+                headGroup.add(strand);
+            }
+
+            const leftSocket = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), voidMat);
+            leftSocket.position.set(-0.08, 0.07, 0.21);
+            const rightSocket = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), voidMat);
+            rightSocket.position.set(0.08, 0.07, 0.21);
+
+            const leftPupil = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), pupilMat);
+            leftPupil.position.set(-0.08, 0.07, 0.255);
+            const rightPupil = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), pupilMat);
+            rightPupil.position.set(0.08, 0.07, 0.255);
+            headGroup.add(leftSocket, rightSocket, leftPupil, rightPupil);
+
+            const jawGroup = new THREE.Group();
+            jawGroup.position.set(0, -0.08, 0.18);
+            const mouthVoid = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 0.08), voidMat);
+            jawGroup.add(mouthVoid);
+            for (let t = -2; t <= 2; t++) {
+                const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.06, 4), boneMat);
+                tooth.position.set(t * 0.03, 0.09, 0.03);
+                tooth.rotation.x = Math.PI;
+                jawGroup.add(tooth);
+            }
+            headGroup.add(jawGroup);
+            bodyPivot.add(headGroup);
+
+            function makeClawArm(side) {
+                const armGroup = new THREE.Group();
+                armGroup.position.set(side * 0.3, 1.05, 0.06);
+                const armMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.026, 1.75, 8), skinMat);
+                armMesh.position.y = -0.85;
+                armGroup.add(armMesh);
+                for (let c = -1; c <= 1; c++) {
+                    const claw = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.22, 4), boneMat);
+                    claw.position.set(c * 0.028, -1.78, 0.03);
+                    claw.rotation.x = Math.PI + 0.35;
+                    armGroup.add(claw);
+                }
+                return armGroup;
+            }
+            const leftArm = makeClawArm(-1);
+            const rightArm = makeClawArm(1);
+            bodyPivot.add(leftArm, rightArm);
+
+            const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.038, 1.25, 8), skinMat);
+            leftLeg.position.set(-0.12, 0.62, 0);
+            const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.038, 1.25, 8), skinMat);
+            rightLeg.position.set(0.12, 0.62, 0);
+            group.add(leftLeg, rightLeg);
+
+            const ghostAura = new THREE.PointLight(0x991b1b, 0.85, 7.2);
+            ghostAura.position.set(0, 1.9, 0.35);
+            group.add(ghostAura);
+
+            worldGroup.add(group);
+
+            ghost.mesh = group;
+            ghost.headGroup = headGroup;
+            ghost.jawGroup = jawGroup;
+            ghost.leftArm = leftArm;
+            ghost.rightArm = rightArm;
+            ghost.leftLeg = leftLeg;
+            ghost.rightLeg = rightLeg;
+            ghost.pos.set(startPos.x, 0, startPos.z);
+            ghost.baseY = startPos.y;
+            ghost.state = 'PATROL';
+            ghost.targetWaypoint = null;
+            ghost.currentZoneIndex = -1;
+            ghost.patrolStepsOnCurrentFloor = 0;
+            ghost.ignorePlayerCooldown = 0;
+            ghost.lastStepIndex = -1;
+        }
+
+        function createRemotePlayerAvatar(id, nickname, floorIdx) {
+            const group = new THREE.Group();
+            const uniformMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, roughness: 0.75 });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.8 });
+
+            const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.92, 10), uniformMat);
+            torso.position.y = 1.02;
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 12), uniformMat);
+            head.position.y = 1.68;
+
+            const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.62, 8), darkMat);
+            legL.position.set(-0.1, 0.31, 0);
+            const legR = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.62, 8), darkMat);
+            legR.position.set(0.1, 0.31, 0);
+
+            const beamLight = new THREE.PointLight(0xffffff, 1.1, 11);
+            beamLight.position.set(0, 1.48, 0.45);
+
+            const nameTex = createSignTexture(nickname || '친구', `${(floorIdx || 0) + 1}F`);
+            const nameSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTex, depthTest: false }));
+            nameSprite.position.y = 2.25;
+            nameSprite.scale.set(1.5, 0.56, 1);
+
+            group.add(torso, head, legL, legR, beamLight, nameSprite);
+            worldGroup.add(group);
+
+            return {
+                id,
+                group,
+                legL,
+                legR,
+                beamLight,
+                nameSprite,
+                nickname: nickname || '친구',
+                floor: floorIdx || 0,
+                targetPos: new THREE.Vector3(),
+                targetYaw: 0,
+                isHiding: false,
+                isDead: false
+            };
+        }
+
+        // ==========================================
+        // 6. 물리 충돌 · 연속 계단 · 작동형 엘리베이터
+        // ==========================================
+        let gameRunning = false;
+        let isPaused = false;
+        let elapsedTime = 0;
+        let mouseSensitivity = 1.0;
+
+        function resetPlayerSpawn(roomSeed, playerIndexOffset = 0) {
+            const lobbyCenter = gridToWorld(11, 11, 0);
+            const angle = playerIndexOffset * 1.4;
+            player.pos.set(
+                lobbyCenter.x + Math.cos(angle) * 1.2,
+                0,
+                lobbyCenter.z + Math.sin(angle) * 1.2
+            );
+            player.baseY = 0;
+            player.yaw = 0;
+            player.pitch = 0;
+            player.stamina = 100;
+            player.isExhausted = false;
+            player.flashlightOn = true;
+            flashlight.visible = true;
+            player.collectedKeys.clear();
+            player.isHiding = false;
+            player.currentLocker = null;
+            player.isDead = false;
+            player.isDevouring = false;
+            player.devourTimer = 0;
+            player.isEscaped = false;
+            document.body.classList.remove('caught-shake-active');
+            document.getElementById('devour-flash').style.opacity = '0';
+            document.getElementById('locker-overlay').style.display = 'none';
+            document.getElementById('hud-key-count').textContent = `0/${TOTAL_KEYS_REQUIRED}`;
+            updateFlashlightHUD();
+        }
+
+        function isInsideElevatorCar(x, z, baseY) {
+            return (
+                x >= elevator.shaftMinX - 0.1 &&
+                x <= elevator.shaftMaxX + 0.1 &&
+                z >= elevator.shaftMinZ - 0.1 &&
+                z <= elevator.shaftMaxZ + 0.1 &&
+                Math.abs(baseY - elevator.currentY) < 1.35
+            );
+        }
+
+        function getFloorHeightAt(x, z, currentBaseY) {
+            if (isInsideElevatorCar(x, z, currentBaseY)) {
+                return elevator.currentY;
+            }
+
+            const gx = Math.floor(x / CELL_SIZE + GRID_SIZE / 2);
+            const gz = Math.floor(z / CELL_SIZE + GRID_SIZE / 2);
+
+            for (const st of stairsList) {
+                if (st.gx !== gx) continue;
+                const zMin = Math.min(st.zLow, st.zHigh);
+                const zMax = Math.max(st.zLow, st.zHigh);
+                if (gz >= zMin && gz <= zMax) {
+                    const lowCenter = gridToWorld(st.gx, st.zLow, st.fromFloor).z;
+                    const highCenter = gridToWorld(st.gx, st.zHigh, st.toFloor).z;
+                    const t = THREE.MathUtils.clamp((z - lowCenter) / (highCenter - lowCenter), 0, 1);
+                    const candidateY = st.fromFloor * FLOOR_HEIGHT + t * FLOOR_HEIGHT;
+                    if (Math.abs(candidateY - currentBaseY) < FLOOR_HEIGHT + 0.85) {
+                        return candidateY;
+                    }
+                }
+            }
+            const nearestFloor = Math.max(0, Math.min(NUM_FLOORS - 1, Math.round(currentBaseY / FLOOR_HEIGHT)));
+            return nearestFloor * FLOOR_HEIGHT;
+        }
+
+        function resolveWallAndDoorCollision(pos, baseY, radius) {
+            const floorIdx = Math.max(0, Math.min(NUM_FLOORS - 1, Math.round(baseY / FLOOR_HEIGHT)));
+            const grid = floorGrids[floorIdx];
+            if (!grid) return;
+
+            const gx = Math.floor(pos.x / CELL_SIZE + GRID_SIZE / 2);
+            const gz = Math.floor(pos.z / CELL_SIZE + GRID_SIZE / 2);
+
+            for (let dz = -1; dz <= 1; dz++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    const cx = gx + dx;
+                    const cz = gz + dz;
+                    if (cz < 0 || cz >= GRID_SIZE || cx < 0 || cx >= GRID_SIZE || grid[cz][cx] === 1) {
+                        const wc = gridToWorld(cx, cz, floorIdx);
+                        const half = CELL_SIZE / 2;
+                        const closestX = THREE.MathUtils.clamp(pos.x, wc.x - half, wc.x + half);
+                        const closestZ = THREE.MathUtils.clamp(pos.z, wc.z - half, wc.z + half);
+                        const distX = pos.x - closestX;
+                        const distZ = pos.z - closestZ;
+                        const distSq = distX * distX + distZ * distZ;
+
+                        if (distSq < radius * radius) {
+                            const dist = Math.sqrt(distSq);
+                            if (dist > 0.0001) {
+                                pos.x += (distX / dist) * (radius - dist);
+                                pos.z += (distZ / dist) * (radius - dist);
+                            } else {
+                                pos.x += radius;
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (const door of doorsList) {
+                if (door.floor !== floorIdx || door.isOpen) continue;
+                const dHalfZ = 0.72;
+                const dHalfX = 0.14;
+                const closestX = THREE.MathUtils.clamp(pos.x, door.centerPos.x - dHalfX, door.centerPos.x + dHalfX);
+                const closestZ = THREE.MathUtils.clamp(pos.z, door.centerPos.z - dHalfZ, door.centerPos.z + dHalfZ);
+                const distX = pos.x - closestX;
+                const distZ = pos.z - closestZ;
+                const distSq = distX * distX + distZ * distZ;
+                if (distSq < radius * radius) {
+                    const dist = Math.sqrt(distSq) || 0.001;
+                    pos.x += (distX / dist) * (radius - dist);
+                    pos.z += (distZ / dist) * (radius - dist);
+                }
+            }
+
+            if (floorIdx === 0 && exitDoor && !exitDoor.isUnlocked) {
+                if (Math.abs(pos.x - exitDoor.pos.x) < CELL_SIZE * 1.5) {
+                    const doorZ = exitDoor.pos.z;
+                    if (Math.abs(pos.z - doorZ) < radius + 0.25) {
+                        pos.z = pos.z >= doorZ ? doorZ + radius + 0.25 : doorZ - radius - 0.25;
+                    }
+                }
+            }
+
+            const inShaftFootprint =
+                pos.x > elevator.shaftMinX - radius &&
+                pos.x < elevator.shaftMaxX + radius &&
+                pos.z > elevator.shaftMinZ - radius &&
+                pos.z < elevator.shaftMaxZ + radius;
+
+            const doorPassable =
+                !elevator.isMoving &&
+                elevator.doorOpenProgress > 0.65 &&
+                Math.abs(baseY - elevator.currentY) < 0.75;
+
+            if (!doorPassable) {
+                const closestX = THREE.MathUtils.clamp(pos.x, elevator.shaftMinX, elevator.shaftMaxX);
+                const closestZ = THREE.MathUtils.clamp(pos.z, elevator.shaftMinZ, elevator.shaftMaxZ);
+                const dx = pos.x - closestX;
+                const dz = pos.z - closestZ;
+                const dSq = dx * dx + dz * dz;
+                if (dSq < radius * radius) {
+                    const d = Math.sqrt(dSq) || 0.001;
+                    pos.x += (dx / d) * (radius - d);
+                    pos.z += (dz / d) * (radius - d);
+                }
+            } else if (inShaftFootprint) {
+                pos.x = Math.max(elevator.shaftMinX + radius + 0.08, pos.x);
+                pos.z = THREE.MathUtils.clamp(pos.z, elevator.shaftMinZ + radius + 0.08, elevator.shaftMaxZ - radius - 0.08);
+            }
+        }
+
+        function toggleDoorById(doorId, forceState, isLocal) {
+            const door = doorsList.find(d => d.id === doorId);
+            if (!door) return;
+            door.isOpen = forceState !== undefined ? forceState : !door.isOpen;
+            door.targetAngle = door.isOpen ? -Math.PI / 2.05 : 0;
+            if (isLocal) {
+                audio.playDoorCreak(door.isOpen);
+                broadcastWorldEvent({ type: 'door_toggle', doorId: door.id, isOpen: door.isOpen });
+            }
+        }
+
+        function collectKeyByIndex(keyId, isLocal) {
+            const keyObj = keysList.find(k => k.id === keyId);
+            if (!keyObj || keyObj.collected) return;
+            keyObj.collected = true;
+            keyObj.mesh.visible = false;
+            player.collectedKeys.add(keyId);
+
+            const count = player.collectedKeys.size;
+            document.getElementById('hud-key-count').textContent = `${count}/${TOTAL_KEYS_REQUIRED}`;
+
+            if (isLocal) {
+                audio.playKeyPickup();
+                if (count >= TOTAL_KEYS_REQUIRED) {
+                    showToast(`탈출 열쇠 ${TOTAL_KEYS_REQUIRED}개를 모두 모았습니다! 1층 북쪽 열쇠방(EXIT)으로 향하세요!`);
+                } else {
+                    showToast(`탈출 열쇠 발견! (${count}/${TOTAL_KEYS_REQUIRED})`);
+                }
+                broadcastWorldEvent({ type: 'key_collected', keyId });
+            } else {
+                audio.playKeyPickup();
+                showToast(`동료가 탈출 열쇠를 획득했습니다! (${count}/${TOTAL_KEYS_REQUIRED})`);
+            }
+        }
+
+        function commandElevatorToFloor(targetFloor, isLocal) {
+            const clamped = Math.max(0, Math.min(NUM_FLOORS - 1, targetFloor));
+            if (elevator.currentFloor === clamped && !elevator.isMoving) {
+                elevator.doorHoldTimer = 3.2;
+                return;
+            }
+            elevator.targetFloor = clamped;
+            elevator.isMoving = true;
+            audio.playElevatorHum();
+            if (isLocal) {
+                showToast(`엘리베이터가 ${clamped + 1}층으로 이동합니다...`);
+                broadcastWorldEvent({ type: 'elevator_call', floor: clamped });
+            }
+        }
+
+        function updateElevator(dt) {
+            if (!elevator.group) return;
+            const targetY = elevator.targetFloor * FLOOR_HEIGHT;
+
+            if (elevator.isMoving) {
+                if (elevator.doorOpenProgress > 0.02) {
+                    elevator.doorOpenProgress = Math.max(0, elevator.doorOpenProgress - dt * 2.4);
+                } else {
+                    const diff = targetY - elevator.currentY;
+                    const moveStep = 3.1 * dt;
+                    if (Math.abs(diff) <= moveStep) {
+                        elevator.currentY = targetY;
+                        elevator.currentFloor = elevator.targetFloor;
+                        elevator.isMoving = false;
+                        elevator.doorHoldTimer = 3.5;
+                        audio.playClickSound();
+                    } else {
+                        elevator.currentY += Math.sign(diff) * moveStep;
+                    }
+                }
+            } else {
+                if (elevator.doorOpenProgress < 1) {
+                    elevator.doorOpenProgress = Math.min(1, elevator.doorOpenProgress + dt * 2.2);
+                }
+                if (elevator.doorHoldTimer > 0) {
+                    elevator.doorHoldTimer = Math.max(0, elevator.doorHoldTimer - dt);
+                }
+            }
+
+            elevator.group.position.y = elevator.currentY;
+
+            const slideOffset = elevator.doorOpenProgress * (CELL_SIZE * 0.34);
+            elevator.doorLeft.position.z = -CELL_SIZE * 0.21 - slideOffset;
+            elevator.doorRight.position.z = CELL_SIZE * 0.21 + slideOffset;
+
+            elevator.outerDoors.forEach(od => {
+                const openAmt = (!elevator.isMoving && elevator.currentFloor === od.floor)
+                    ? elevator.doorOpenProgress * (CELL_SIZE * 0.34)
+                    : 0;
+                od.left.position.z = od.baseZ - CELL_SIZE * 0.22 - openAmt;
+                od.right.position.z = od.baseZ + CELL_SIZE * 0.22 + openAmt;
+            });
+
+            elevator.panelButtons.forEach(pb => {
+                const active = pb.floor === elevator.targetFloor;
+                pb.mesh.material.emissiveIntensity = active ? 1.6 : 0.35;
+            });
+        }
+
+        // ==========================================
+        // 7. 상호작용 (열쇠 · 단서 메모 · 엘리베이터 · 문 · 사물함 · EXIT)
+        // ==========================================
+        let currentInteractable = null;
+
+        function updateInteractions() {
+            const promptEl = document.getElementById('interact-prompt');
+            const crosshairEl = document.getElementById('crosshair');
+
+            if (player.isHiding) {
+                promptEl.classList.add('hidden');
+                crosshairEl.style.transform = 'scale(1)';
+                currentInteractable = { type: 'EXIT_LOCKER' };
+                return;
+            }
+
+            let nearest = null;
+            let minDist = 2.65;
+
+            for (const k of keysList) {
+                if (!k.collected && Math.abs(k.baseY - player.baseY) < 1.5) {
+                    const d = Math.hypot(player.pos.x - k.pos.x, player.pos.z - k.pos.z);
+                    if (d < minDist) {
+                        minDist = d;
+                        nearest = { type: 'KEY', obj: k, label: '[E] 탈출 열쇠 줍기' };
+                    }
+                }
+            }
+
+            for (const clue of cluesList) {
+                if (Math.abs(clue.baseY - player.baseY) < 1.5) {
+                    const d = Math.hypot(player.pos.x - clue.pos.x, player.pos.z - clue.pos.z);
+                    if (d < 2.2 && d < minDist) {
+                        minDist = d;
+                        nearest = { type: 'CLUE', obj: clue, label: '[E] 열쇠 단서 메모 읽기' };
+                    }
+                }
+            }
+
+            for (const cb of elevator.callButtons) {
+                if (Math.abs(cb.floor * FLOOR_HEIGHT - player.baseY) < 1.5) {
+                    const d = Math.hypot(player.pos.x - cb.pos.x, player.pos.z - cb.pos.z);
+                    if (d < 2.3 && d < minDist) {
+                        minDist = d;
+                        nearest = {
+                            type: 'ELEVATOR_CALL',
+                            floor: cb.floor,
+                            label: `[E] 엘리베이터 호출 (${cb.floor + 1}F)`
+                        };
+                    }
+                }
+            }
+
+            if (isInsideElevatorCar(player.pos.x, player.pos.z, player.baseY)) {
+                let bestBtn = null;
+                let bestScore = -1;
+                const lookDir = new THREE.Vector3(-Math.sin(player.yaw), Math.sin(player.pitch), -Math.cos(player.yaw)).normalize();
+                for (const pb of elevator.panelButtons) {
+                    const worldBtnPos = new THREE.Vector3();
+                    pb.mesh.getWorldPosition(worldBtnPos);
+                    const toBtn = worldBtnPos.clone().sub(camera.position).normalize();
+                    const dot = lookDir.dot(toBtn);
+                    if (dot > 0.72 && dot > bestScore) {
+                        bestScore = dot;
+                        bestBtn = pb;
+                    }
+                }
+                const chosenBtn = bestBtn || elevator.panelButtons[(elevator.currentFloor + 1) % NUM_FLOORS];
+                nearest = {
+                    type: 'ELEVATOR_RIDE',
+                    floor: chosenBtn.floor,
+                    label: `[E] 엘리베이터 ${chosenBtn.floor + 1}층 버튼 누르기`
+                };
+            }
+
+            for (const door of doorsList) {
+                if (Math.abs(door.floor * FLOOR_HEIGHT - player.baseY) < 1.5) {
+                    const d = Math.hypot(player.pos.x - door.centerPos.x, player.pos.z - door.centerPos.z);
+                    if (d < 2.3 && d < minDist) {
+                        minDist = d;
+                        nearest = {
+                            type: 'DOOR',
+                            obj: door,
+                            label: door.isOpen ? `[E] ${door.label} 문 닫기` : `[E] ${door.label} 문 열기`
+                        };
+                    }
+                }
+            }
+
+            for (const locker of lockersList) {
+                if (Math.abs(locker.floor * FLOOR_HEIGHT - player.baseY) < 1.5) {
+                    const d = Math.hypot(player.pos.x - locker.outsidePos.x, player.pos.z - locker.outsidePos.z);
+                    if (d < 2.3 && d < minDist) {
+                        minDist = d;
+                        nearest = { type: 'LOCKER', obj: locker, label: '[E] 사물함에 숨기' };
+                    }
+                }
+            }
+
+            if (exitDoor && Math.abs(player.baseY) < 1.5) {
+                const d = Math.hypot(player.pos.x - exitDoor.pos.x, player.pos.z - exitDoor.pos.z);
+                if (d < 3.0) {
+                    const ready = player.collectedKeys.size >= TOTAL_KEYS_REQUIRED;
+                    nearest = {
+                        type: 'EXIT',
+                        obj: exitDoor,
+                        label: ready ? '[E] 열쇠방 철문 열고 탈출하기!' : `잠겨 있음 (방 열쇠 ${player.collectedKeys.size}/${TOTAL_KEYS_REQUIRED} 필요)`
+                    };
+                }
+            }
+
+            currentInteractable = nearest;
+            if (nearest) {
+                promptEl.textContent = nearest.label;
+                promptEl.classList.remove('hidden');
+                crosshairEl.style.transform = 'scale(1.7)';
+            } else {
+                promptEl.classList.add('hidden');
+                crosshairEl.style.transform = 'scale(1)';
+            }
+        }
+
+        function triggerInteraction() {
+            if (!gameRunning || isPaused || player.isDead || player.isDevouring) return;
+
+            if (player.isHiding) {
+                player.isHiding = false;
+                player.pos.set(player.currentLocker.outsidePos.x, player.baseY, player.currentLocker.outsidePos.z);
+                player.currentLocker = null;
+                document.getElementById('locker-overlay').style.display = 'none';
+                audio.playDoorCreak(true);
+                return;
+            }
+
+            if (!currentInteractable) return;
+
+            if (currentInteractable.type === 'KEY') {
+                collectKeyByIndex(currentInteractable.obj.id, true);
+            } else if (currentInteractable.type === 'CLUE') {
+                audio.playPaperRustle();
+                const remainingKeys = keysList.filter(k => !k.collected);
+                if (remainingKeys.length === 0) {
+                    showToast('단서 메모: "모든 열쇠가 모였다... 1층 북쪽 열쇠방 철문을 열어라!"');
+                } else {
+                    const targetKey = !keysList[currentInteractable.obj.targetKeyIndex]?.collected
+                        ? keysList[currentInteractable.obj.targetKeyIndex]
+                        : remainingKeys[Math.floor(Math.random() * remainingKeys.length)];
+                    showToast(`단서 메모: "${targetKey.roomLabel} 쪽에 열쇠가 숨겨져 있다..."`);
+                }
+            } else if (currentInteractable.type === 'ELEVATOR_CALL') {
+                commandElevatorToFloor(currentInteractable.floor, true);
+            } else if (currentInteractable.type === 'ELEVATOR_RIDE') {
+                commandElevatorToFloor(currentInteractable.floor, true);
+            } else if (currentInteractable.type === 'DOOR') {
+                toggleDoorById(currentInteractable.obj.id, undefined, true);
+            } else if (currentInteractable.type === 'LOCKER') {
+                const l = currentInteractable.obj;
+                player.isHiding = true;
+                player.currentLocker = l;
+                player.peekYawOffset = 0;
+                player.pos.copy(l.insidePos);
+                player.yaw = l.yaw;
+                player.pitch = 0;
+                if (player.flashlightOn) {
+                    player.flashlightOn = false;
+                    flashlight.visible = false;
+                    updateFlashlightHUD();
+                }
+                document.getElementById('locker-overlay').style.display = 'block';
+                audio.playDoorCreak(false);
+            } else if (currentInteractable.type === 'EXIT') {
+                if (player.collectedKeys.size >= TOTAL_KEYS_REQUIRED) {
+                    exitDoor.isUnlocked = true;
+                    exitDoor.mesh.visible = false;
+                    broadcastWorldEvent({ type: 'game_escaped', by: player.nickname });
+                    finishGame(true);
+                } else {
+                    showToast(`열쇠가 부족합니다 (${player.collectedKeys.size}/${TOTAL_KEYS_REQUIRED}). 1~3층 교실과 단서 메모를 수색하세요!`);
+                }
+            }
+        }
+
+        // ==========================================
+        // 8. 플레이어 이동 및 귀신 AI (전 구역 순찰 & 포획 이펙트)
+        // ==========================================
+        const moveKeys = { w: false, a: false, s: false, d: false, shift: false, turnLeft: false, turnRight: false };
+
+        function updatePlayer(dt) {
+            if (player.isDead || player.isEscaped) return;
+
+            if (player.isDevouring) {
+                player.devourTimer += dt;
+                const faceWorld = new THREE.Vector3(ghost.pos.x, ghost.baseY + 2.42, ghost.pos.z);
+                camera.lookAt(faceWorld);
+
+                const pullT = Math.min(1, player.devourTimer / 1.9);
+                const forwardFromGhost = new THREE.Vector3(Math.sin(ghost.mesh.rotation.y), 0, Math.cos(ghost.mesh.rotation.y));
+                const lungeCamPos = new THREE.Vector3(
+                    ghost.pos.x + forwardFromGhost.x * 0.62,
+                    ghost.baseY + 2.32 + Math.sin(player.devourTimer * 36) * 0.08,
+                    ghost.pos.z + forwardFromGhost.z * 0.62
+                );
+                camera.position.lerp(lungeCamPos, 0.22);
+
+                if (ghost.jawGroup) {
+                    ghost.jawGroup.rotation.x = 0.35 + Math.abs(Math.sin(pullT * Math.PI * 3)) * 1.05;
+                }
+                if (ghost.headGroup) {
+                    ghost.headGroup.rotation.z = Math.sin(player.devourTimer * 40) * 0.55;
+                }
+                if (ghost.leftArm && ghost.rightArm) {
+                    ghost.leftArm.rotation.x = -1.65;
+                    ghost.rightArm.rotation.x = -1.65;
+                }
+
+                document.body.classList.add('caught-shake-active');
+                document.getElementById('red-tint-screen').style.opacity = '0.96';
+                document.getElementById('danger-pulse').style.opacity = '1';
+                document.getElementById('devour-flash').style.opacity = (0.48 + Math.sin(player.devourTimer * 28) * 0.35).toFixed(2);
+
+                if (player.devourTimer >= 2.1) {
+                    document.body.classList.remove('caught-shake-active');
+                    document.getElementById('devour-flash').style.opacity = '0';
+                    finishGame(false);
+                }
+                return;
+            }
+
+            const turnSpeed = 2.0 * mouseSensitivity;
+            if (moveKeys.turnLeft) {
+                if (player.isHiding) player.peekYawOffset = Math.min(0.6, player.peekYawOffset + turnSpeed * dt);
+                else player.yaw += turnSpeed * dt;
+            }
+            if (moveKeys.turnRight) {
+                if (player.isHiding) player.peekYawOffset = Math.max(-0.6, player.peekYawOffset - turnSpeed * dt);
+                else player.yaw -= turnSpeed * dt;
+            }
+
+            if (player.isHiding) {
+                camera.position.set(
+                    player.currentLocker.insidePos.x,
+                    player.currentLocker.insidePos.y + Math.sin(elapsedTime * 2.2) * 0.012,
+                    player.currentLocker.insidePos.z
+                );
+                camera.rotation.set(player.pitch * 0.35, player.yaw + player.peekYawOffset, 0);
+                return;
+            }
+
+            const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+            const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+            const moveDir = new THREE.Vector3();
+
+            if (moveKeys.w) moveDir.add(forward);
+            if (moveKeys.s) moveDir.sub(forward);
+            if (moveKeys.d) moveDir.add(right);
+            if (moveKeys.a) moveDir.sub(right);
+
+            const isMoving = moveDir.lengthSq() > 0;
+            if (isMoving) moveDir.normalize();
+
+            const canSprint = moveKeys.shift && isMoving && !player.isExhausted && player.stamina > 0;
+            const speed = canSprint ? player.sprintSpeed : player.walkSpeed;
+
+            if (canSprint) {
+                player.stamina = Math.max(0, player.stamina - 22 * dt);
+                if (player.stamina === 0) player.isExhausted = true;
+            } else {
+                player.stamina = Math.min(100, player.stamina + 18 * dt);
+                if (player.stamina > 25) player.isExhausted = false;
+            }
+
+            document.getElementById('hud-stamina-bar').style.width = `${player.stamina}%`;
+            document.getElementById('hud-stamina-text').textContent = `${Math.round(player.stamina)}%`;
+
+            player.pos.addScaledVector(moveDir, speed * dt);
+            player.baseY = getFloorHeightAt(player.pos.x, player.pos.z, player.baseY);
+            resolveWallAndDoorCollision(player.pos, player.baseY, player.radius);
+            player.pos.y = player.baseY + player.eyeHeight;
+
+            if (isMoving) {
+                player.bobTimer += dt * (canSprint ? 13 : 8);
+                camera.position.set(player.pos.x, player.pos.y + Math.sin(player.bobTimer) * (canSprint ? 0.07 : 0.035), player.pos.z);
+                audio.stepTimer -= dt;
+                if (audio.stepTimer <= 0) {
+                    audio.playPlayerStep(canSprint);
+                    audio.stepTimer = canSprint ? 0.32 : 0.48;
+                }
+            } else {
+                camera.position.lerp(player.pos, 0.25);
+            }
+
+            camera.rotation.set(player.pitch, player.yaw, 0);
+
+            flashlight.position.copy(camera.position);
+            const lookDir = new THREE.Vector3(-Math.sin(player.yaw), Math.sin(player.pitch), -Math.cos(player.yaw));
+            flashlightTarget.position.copy(camera.position).addScaledVector(lookDir, 12);
+
+            const floorIdx = Math.max(0, Math.min(NUM_FLOORS - 1, Math.round(player.baseY / FLOOR_HEIGHT)));
+            const gx = Math.floor(player.pos.x / CELL_SIZE + GRID_SIZE / 2);
+            const gz = Math.floor(player.pos.z / CELL_SIZE + GRID_SIZE / 2);
+            document.getElementById('hud-floor-badge').textContent = `${floorIdx + 1}F`;
+            const zName = zoneNameGrids[floorIdx]?.[gz]?.[gx];
+            if (zName) document.getElementById('hud-zone-name').textContent = zName;
+        }
+
+        function hasLineOfSightOnFloor(fromPos, toPos, floorIdx) {
+            const grid = floorGrids[floorIdx];
+            if (!grid) return false;
+            const dist = Math.hypot(toPos.x - fromPos.x, toPos.z - fromPos.z);
+            const steps = Math.ceil(dist / 0.5);
+            for (let i = 1; i < steps; i++) {
+                const t = i / steps;
+                const px = fromPos.x + (toPos.x - fromPos.x) * t;
+                const pz = fromPos.z + (toPos.z - fromPos.z) * t;
+                const gx = Math.floor(px / CELL_SIZE + GRID_SIZE / 2);
+                const gz = Math.floor(pz / CELL_SIZE + GRID_SIZE / 2);
+                if (gz < 0 || gz >= GRID_SIZE || gx < 0 || gx >= GRID_SIZE || grid[gz][gx] === 1) return false;
+
+                for (const door of doorsList) {
+                    if (door.floor === floorIdx && !door.isOpen) {
+                        if (Math.abs(px - door.centerPos.x) < 0.28 && Math.abs(pz - door.centerPos.z) < 0.75) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        function getNextStepSameFloor(fromPos, toPos, floorIdx) {
+            const grid = floorGrids[floorIdx];
+            const startX = Math.floor(fromPos.x / CELL_SIZE + GRID_SIZE / 2);
+            const startZ = Math.floor(fromPos.z / CELL_SIZE + GRID_SIZE / 2);
+            const goalX = Math.floor(toPos.x / CELL_SIZE + GRID_SIZE / 2);
+            const goalZ = Math.floor(toPos.z / CELL_SIZE + GRID_SIZE / 2);
+
+            if (startX === goalX && startZ === goalZ) return toPos.clone();
+
+            const queue = [[startX, startZ]];
+            const cameFrom = new Map();
+            const key = (x, z) => `${x},${z}`;
+            cameFrom.set(key(startX, startZ), null);
+            const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+            let found = false;
+
+            while (queue.length > 0) {
+                const [cx, cz] = queue.shift();
+                if (cx === goalX && cz === goalZ) {
+                    found = true;
+                    break;
+                }
+                for (const [dx, dz] of dirs) {
+                    const nx = cx + dx;
+                    const nz = cz + dz;
+                    const k = key(nx, nz);
+                    if (nz >= 0 && nz < GRID_SIZE && nx >= 0 && nx < GRID_SIZE && grid[nz][nx] === 0 && !cameFrom.has(k)) {
+                        cameFrom.set(k, [cx, cz]);
+                        queue.push([nx, nz]);
+                    }
+                }
+            }
+
+            if (!found) return toPos.clone();
+            let curr = [goalX, goalZ];
+            let prev = cameFrom.get(key(curr[0], curr[1]));
+            while (prev && !(prev[0] === startX && prev[1] === startZ)) {
+                curr = prev;
+                prev = cameFrom.get(key(curr[0], curr[1]));
+            }
+            return gridToWorld(curr[0], curr[1], floorIdx);
+        }
+
+        function pickEvenPatrolWaypoint(ghostFloor) {
+            const mustSwitchFloor = ghost.patrolStepsOnCurrentFloor >= 2;
+            const candidateFloors = mustSwitchFloor
+                ? [0, 1, 2].filter(f => f !== ghostFloor)
+                : [0, 1, 2];
+
+            let bestFloor = candidateFloors[0];
+            let lowestFloorScore = Infinity;
+            for (const f of candidateFloors) {
+                const floorZones = STRUCTURED_PATROL_ZONES.filter(z => z.f === f);
+                const avgVisits = floorZones.reduce((acc, z) => acc + z.visitCount, 0) / floorZones.length;
+                const score = avgVisits + Math.random() * 0.35;
+                if (score < lowestFloorScore) {
+                    lowestFloorScore = score;
+                    bestFloor = f;
+                }
+            }
+
+            const pool = STRUCTURED_PATROL_ZONES
+                .map((z, idx) => ({ z, idx }))
+                .filter(item => item.z.f === bestFloor && item.idx !== ghost.currentZoneIndex);
+
+            pool.sort((a, b) => (a.z.visitCount - b.z.visitCount) || (a.z.lastVisitedTime - b.z.lastVisitedTime));
+            const topChoices = pool.slice(0, Math.min(3, pool.length));
+            const chosen = topChoices[Math.floor(Math.random() * topChoices.length)];
+
+            if (bestFloor !== ghostFloor) {
+                ghost.patrolStepsOnCurrentFloor = 0;
+            } else {
+                ghost.patrolStepsOnCurrentFloor++;
+            }
+
+            ghost.currentZoneIndex = chosen.idx;
+            chosen.z.visitCount++;
+            chosen.z.lastVisitedTime = elapsedTime;
+
+            return {
+                floor: chosen.z.f,
+                pos: gridToWorld(chosen.z.gx, chosen.z.gz, chosen.z.f)
+            };
+        }
+
+        function pickWalkAwayTarget(ghostFloor) {
+            const otherFloors = [0, 1, 2].filter(f => f !== ghostFloor);
+            const targetFloor = otherFloors[Math.floor(Math.random() * otherFloors.length)];
+            const pool = STRUCTURED_PATROL_ZONES
+                .map((z, idx) => ({ z, idx }))
+                .filter(item => item.z.f === targetFloor);
+
+            pool.sort((a, b) => a.z.visitCount - b.z.visitCount);
+            const chosen = pool[Math.floor(Math.random() * Math.min(3, pool.length))];
+            ghost.currentZoneIndex = chosen.idx;
+            ghost.patrolStepsOnCurrentFloor = 0;
+            chosen.z.visitCount++;
+            chosen.z.lastVisitedTime = elapsedTime;
+
+            return {
+                floor: chosen.z.f,
+                pos: gridToWorld(chosen.z.gx, chosen.z.gz, chosen.z.f)
+            };
+        }
+
+        function getWalkingRouteAcrossFloors(fromPos, fromFloor, targetPos, targetFloor) {
+            if (fromFloor === targetFloor) {
+                return getNextStepSameFloor(fromPos, targetPos, fromFloor);
+            }
+            const stepDir = targetFloor > fromFloor ? 1 : -1;
+            const nextFloor = fromFloor + stepDir;
+            const matchingStairs = stairsList.filter(st =>
+                (stepDir === 1 && st.fromFloor === fromFloor && st.toFloor === nextFloor) ||
+                (stepDir === -1 && st.toFloor === fromFloor && st.fromFloor === nextFloor)
+            );
+            if (matchingStairs.length === 0) return targetPos;
+
+            let bestStair = matchingStairs[0];
+            let bestDist = Infinity;
+            for (const st of matchingStairs) {
+                const entryZ = stepDir === 1 ? st.zLow : st.zHigh;
+                const entryPos = gridToWorld(st.gx, entryZ, fromFloor);
+                const d = Math.hypot(fromPos.x - entryPos.x, fromPos.z - entryPos.z);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestStair = st;
+                }
+            }
+
+            const entryZ = stepDir === 1 ? bestStair.zLow : bestStair.zHigh;
+            const exitZ = stepDir === 1 ? bestStair.zHigh : bestStair.zLow;
+            const entryWorld = gridToWorld(bestStair.gx, entryZ, fromFloor);
+            const exitWorld = gridToWorld(bestStair.gx, exitZ, nextFloor);
+
+            const gx = Math.floor(fromPos.x / CELL_SIZE + GRID_SIZE / 2);
+            const gz = Math.floor(fromPos.z / CELL_SIZE + GRID_SIZE / 2);
+            const zMin = Math.min(bestStair.zLow, bestStair.zHigh);
+            const zMax = Math.max(bestStair.zLow, bestStair.zHigh);
+
+            if (gx === bestStair.gx && gz >= zMin && gz <= zMax) {
+                return exitWorld;
+            }
+            return getNextStepSameFloor(fromPos, entryWorld, fromFloor);
+        }
+
+        function updateGhost(dt) {
+            if (!ghost.mesh || !gameRunning) return;
+
+            const ghostFloor = Math.max(0, Math.min(NUM_FLOORS - 1, Math.round(ghost.baseY / FLOOR_HEIGHT)));
+            const playerFloor = Math.max(0, Math.min(NUM_FLOORS - 1, Math.round(player.baseY / FLOOR_HEIGHT)));
+            const sameFloorDist = Math.hypot(ghost.pos.x - player.pos.x, ghost.pos.z - player.pos.z);
+
+            if (ghost.ignorePlayerCooldown > 0) {
+                ghost.ignorePlayerCooldown = Math.max(0, ghost.ignorePlayerCooldown - dt);
+            }
+
+            if (isMultiplayer && !isRoomHost && ghost.netTarget) {
+                ghost.pos.lerp(ghost.netTarget, 0.25);
+                ghost.baseY = THREE.MathUtils.lerp(ghost.baseY, ghost.netBaseY ?? ghost.baseY, 0.25);
+                ghost.mesh.position.set(ghost.pos.x, ghost.baseY, ghost.pos.z);
+                if (ghost.netYaw !== undefined) ghost.mesh.rotation.y = ghost.netYaw;
+            } else {
+                const ghostForward = new THREE.Vector3(Math.sin(ghost.mesh.rotation.y), 0, Math.cos(ghost.mesh.rotation.y));
+                const toPlayer = new THREE.Vector3(player.pos.x - ghost.pos.x, 0, player.pos.z - ghost.pos.z);
+                const dirLen = toPlayer.length() || 1;
+                const dotAngle = ghostForward.dot(toPlayer.clone().divideScalar(dirLen));
+
+                const canDetectPlayer =
+                    !player.isHiding &&
+                    !player.isDead &&
+                    !player.isDevouring &&
+                    ghost.ignorePlayerCooldown <= 0 &&
+                    ghostFloor === playerFloor &&
+                    sameFloorDist < 17.5 &&
+                    (dotAngle > 0.35 || sameFloorDist < 4.5) &&
+                    hasLineOfSightOnFloor(ghost.pos, player.pos, ghostFloor);
+
+                if (canDetectPlayer) {
+                    ghost.state = 'CHASE';
+                    ghost.loseSightTimer = 3.5;
+                    ghost.lastKnownTarget.copy(player.pos);
+                    ghost.lastKnownFloor = playerFloor;
+                } else if (ghost.state === 'CHASE') {
+                    if (player.isHiding) {
+                        ghost.state = 'SEARCH';
+                        ghost.searchTimer = 2.6;
+                    } else {
+                        ghost.loseSightTimer -= dt;
+                        if (ghost.loseSightTimer <= 0) {
+                            ghost.state = 'PATROL';
+                            ghost.ignorePlayerCooldown = 28.0;
+                            ghost.targetWaypoint = pickWalkAwayTarget(ghostFloor);
+                        }
+                    }
+                } else if (ghost.state === 'SEARCH') {
+                    ghost.searchTimer -= dt;
+                    ghost.mesh.rotation.y += Math.sin(elapsedTime * 3.5) * 1.6 * dt;
+                    if (ghost.searchTimer <= 0) {
+                        ghost.state = 'PATROL';
+                        ghost.ignorePlayerCooldown = 30.0;
+                        ghost.targetWaypoint = pickWalkAwayTarget(ghostFloor);
+                    }
+                }
+
+                let moveGoal = null;
+                let speed = ghost.patrolSpeed;
+
+                if (ghost.state === 'CHASE') {
+                    speed = ghost.chaseSpeed;
+                    moveGoal = getWalkingRouteAcrossFloors(ghost.pos, ghostFloor, ghost.lastKnownTarget, ghost.lastKnownFloor);
+                } else if (ghost.state === 'PATROL') {
+                    speed = ghost.patrolSpeed;
+                    if (
+                        !ghost.targetWaypoint ||
+                        (ghostFloor === ghost.targetWaypoint.floor &&
+                            Math.hypot(ghost.pos.x - ghost.targetWaypoint.pos.x, ghost.pos.z - ghost.targetWaypoint.pos.z) < 1.5)
+                    ) {
+                        ghost.targetWaypoint = pickEvenPatrolWaypoint(ghostFloor);
+                    }
+                    moveGoal = getWalkingRouteAcrossFloors(
+                        ghost.pos,
+                        ghostFloor,
+                        ghost.targetWaypoint.pos,
+                        ghost.targetWaypoint.floor
+                    );
+                }
+
+                if (moveGoal) {
+                    const moveVec = new THREE.Vector3(moveGoal.x - ghost.pos.x, 0, moveGoal.z - ghost.pos.z);
+                    if (moveVec.lengthSq() > 0.005) {
+                        moveVec.normalize();
+                        ghost.pos.addScaledVector(moveVec, speed * dt);
+                        ghost.baseY = getFloorHeightAt(ghost.pos.x, ghost.pos.z, ghost.baseY);
+                        ghost.mesh.rotation.y = Math.atan2(moveVec.x, moveVec.z);
+                    }
+                }
+
+                for (const door of doorsList) {
+                    if (door.floor === ghostFloor && !door.isOpen) {
+                        const d = Math.hypot(ghost.pos.x - door.centerPos.x, ghost.pos.z - door.centerPos.z);
+                        if (d < 1.55) {
+                            toggleDoorById(door.id, true, isRoomHost || !isMultiplayer);
+                        }
+                    }
+                }
+
+                ghost.mesh.position.set(ghost.pos.x, ghost.baseY, ghost.pos.z);
+            }
+
+            const animRate = ghost.state === 'CHASE' ? 14 : 6.8;
+            ghost.animTime += dt * animRate;
+
+            if (ghost.state !== 'SEARCH') {
+                const currStride = Math.floor(ghost.animTime / Math.PI);
+                if (currStride !== ghost.lastStepIndex) {
+                    ghost.lastStepIndex = currStride;
+                    audio.playGhostFootstep(sameFloorDist, Math.abs(ghostFloor - playerFloor));
+                }
+            }
+
+            if (ghost.headGroup) {
+                ghost.headGroup.rotation.z = Math.sin(ghost.animTime * 1.8) * 0.42;
+                ghost.headGroup.rotation.x = Math.cos(ghost.animTime * 2.5) * 0.18;
+            }
+            if (ghost.jawGroup) {
+                ghost.jawGroup.rotation.x = ghost.state === 'CHASE' ? (0.4 + Math.abs(Math.sin(ghost.animTime * 2)) * 0.4) : 0.12;
+            }
+            if (ghost.leftArm && ghost.rightArm) {
+                ghost.leftArm.rotation.x = -0.3 + Math.sin(ghost.animTime) * 0.45;
+                ghost.rightArm.rotation.x = -0.3 - Math.sin(ghost.animTime) * 0.45;
+            }
+            if (ghost.leftLeg && ghost.rightLeg) {
+                ghost.leftLeg.rotation.x = Math.sin(ghost.animTime) * 0.55;
+                ghost.rightLeg.rotation.x = -Math.sin(ghost.animTime) * 0.55;
+            }
+
+            const floorDiff = Math.abs(ghostFloor - playerFloor);
+            const rawDanger = floorDiff === 0 ? Math.max(0, 1 - (sameFloorDist - 1.8) / 18) : 0;
+            const danger = ghost.state === 'CHASE' && floorDiff === 0 ? Math.max(0.55, rawDanger) : rawDanger;
+            const pulseBeat = danger > 0.05 ? (0.78 + 0.22 * Math.sin(elapsedTime * (7 + danger * 11))) : 0;
+
+            document.getElementById('red-tint-screen').style.opacity = (danger * 0.92).toFixed(3);
+            document.getElementById('danger-pulse').style.opacity = (danger * pulseBeat).toFixed(3);
+
+            if (danger > 0.08) {
+                audio.heartbeatTimer -= dt;
+                if (audio.heartbeatTimer <= 0) {
+                    audio.playHeartbeat(danger);
+                    audio.heartbeatTimer = Math.max(0.32, 1.05 - danger * 0.7);
+                }
+            }
+
+            if (
+                !player.isHiding &&
+                !player.isDead &&
+                !player.isDevouring &&
+                ghost.ignorePlayerCooldown <= 0 &&
+                floorDiff === 0 &&
+                sameFloorDist < 1.35
+            ) {
+                player.isDevouring = true;
+                player.devourTimer = 0;
+                audio.playJumpscareScream();
+            }
+        }
+
+        // ==========================================
+        // 9. Supabase Realtime 멀티플레이 동기화
+        // ==========================================
+        function updatePartyHUD() {
+            const panel = document.getElementById('party-panel');
+            const list = document.getElementById('party-list');
+            const statusText = document.getElementById('net-status-text');
+            if (!isMultiplayer) {
+                panel.classList.add('hidden');
+                return;
+            }
+            panel.classList.remove('hidden');
+            const totalCount = 1 + remotePlayers.size;
+            statusText.textContent = `온라인 연결됨 (${totalCount}명)`;
+
+            const myFloor = Math.max(0, Math.min(NUM_FLOORS - 1, Math.round(player.baseY / FLOOR_HEIGHT)));
+            let html = `<div class="flex justify-between text-white font-bold"><span>${player.nickname} (나)</span><span class="mono-font text-zinc-400">${myFloor + 1}F</span></div>`;
+            remotePlayers.forEach(rp => {
+                html += `<div class="flex justify-between text-zinc-300"><span>${rp.nickname}</span><span class="mono-font text-zinc-400">${(rp.floor || 0) + 1}F</span></div>`;
+            });
+            list.innerHTML = html;
+        }
+
+        async function connectSupabaseRoom(code, nickname) {
+            if (!supabaseClient) {
+                document.getElementById('net-status-dot').className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+                document.getElementById('net-status-text').textContent = '로컬 모드';
+                return;
+            }
+
+            if (roomChannel) {
+                try { await supabaseClient.removeChannel(roomChannel); } catch (e) {}
+                roomChannel = null;
+            }
+
+            document.getElementById('net-status-dot').className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+            document.getElementById('net-status-text').textContent = '방 연결 중...';
+
+            roomChannel = supabaseClient.channel(`monochrome-school-${code}`, {
+                config: {
+                    broadcast: { self: false },
+                    presence: { key: MY_PLAYER_ID }
+                }
+            });
+
+            roomChannel.on('presence', { event: 'sync' }, () => {
+                const state = roomChannel.presenceState();
+                const ids = Object.keys(state).sort();
+                isRoomHost = ids.length === 0 || ids[0] === MY_PLAYER_ID;
+
+                for (const [id, rp] of remotePlayers.entries()) {
+                    if (!state[id]) {
+                        worldGroup.remove(rp.group);
+                        remotePlayers.delete(id);
+                    }
+                }
+                updatePartyHUD();
+            });
+
+            roomChannel.on('broadcast', { event: 'player_state' }, ({ payload }) => {
+                if (!payload || payload.id === MY_PLAYER_ID) return;
+                let rp = remotePlayers.get(payload.id);
+                if (!rp) {
+                    rp = createRemotePlayerAvatar(payload.id, payload.nickname, payload.floor);
+                    remotePlayers.set(payload.id, rp);
+                    showToast(`${payload.nickname} 님이 폐교에 합류했습니다!`);
+                }
+                rp.targetPos.set(payload.x || 0, payload.baseY || 0, payload.z || 0);
+                rp.targetYaw = payload.yaw || 0;
+                rp.isHiding = !!payload.isHiding;
+                rp.isDead = !!payload.isDead;
+                rp.group.visible = !rp.isHiding && !rp.isDead;
+                rp.beamLight.visible = !!payload.flashlightOn;
+                if (rp.floor !== payload.floor) {
+                    rp.floor = payload.floor;
+                    rp.nameSprite.material.map = createSignTexture(rp.nickname, `${(rp.floor || 0) + 1}F`);
+                    rp.nameSprite.material.needsUpdate = true;
+                }
+                updatePartyHUD();
+            });
+
+            roomChannel.on('broadcast', { event: 'ghost_state' }, ({ payload }) => {
+                if (isRoomHost || !payload) return;
+                ghost.netTarget = new THREE.Vector3(payload.x, 0, payload.z);
+                ghost.netBaseY = payload.baseY;
+                ghost.netYaw = payload.yaw;
+                ghost.state = payload.state || 'PATROL';
+            });
+
+            roomChannel.on('broadcast', { event: 'world_event' }, ({ payload }) => {
+                if (!payload) return;
+                if (payload.type === 'door_toggle') {
+                    toggleDoorById(payload.doorId, payload.isOpen, false);
+                } else if (payload.type === 'key_collected') {
+                    collectKeyByIndex(payload.keyId, false);
+                } else if (payload.type === 'elevator_call') {
+                    commandElevatorToFloor(payload.floor, false);
+                } else if (payload.type === 'ping_spawn') {
+                    spawn3DPing(payload.x, payload.y, payload.z, payload.label, payload.sender);
+                } else if (payload.type === 'game_escaped' && gameRunning) {
+                    showToast(`${payload.by} 님이 열쇠방 철문을 열고 탈출했습니다!`);
+                    finishGame(true);
+                }
+            });
+
+            roomChannel.subscribe(async (status) => {
+                if (status === 'SUBSCRIBED') {
+                    document.getElementById('net-status-dot').className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                    await roomChannel.track({ id: MY_PLAYER_ID, nickname, joinedAt: Date.now() });
+                    updatePartyHUD();
+                }
+            });
+        }
+
+        function broadcastWorldEvent(payload) {
+            if (!isMultiplayer || !roomChannel || roomChannel.state !== 'joined') return;
+            roomChannel.send({ type: 'broadcast', event: 'world_event', payload });
+        }
+
+        function spawn3DPing(x, y, z, label, sender) {
+            showToast(`[핑] ${sender}: ${label}`);
+            const beam = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.18, 0.18, 3.6, 12),
+                new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.65 })
+            );
+            beam.position.set(x, y + 1.8, z);
+            worldGroup.add(beam);
+            pingBeacons.push({ mesh: beam, life: 6.0 });
+        }
+
+        function triggerQuickPing(label) {
+            const floorIdx = Math.max(0, Math.min(NUM_FLOORS - 1, Math.round(player.baseY / FLOOR_HEIGHT)));
+            const fullLabel = `${floorIdx + 1}F - ${label}`;
+            spawn3DPing(player.pos.x, player.baseY, player.pos.z, fullLabel, player.nickname);
+            broadcastWorldEvent({
+                type: 'ping_spawn',
+                x: player.pos.x,
+                y: player.baseY,
+                z: player.pos.z,
+                label: fullLabel,
+                sender: player.nickname
+            });
+        }
+
+        function syncNetworkTick(now) {
+            if (!isMultiplayer || !roomChannel || roomChannel.state !== 'joined') return;
+            if (now - lastNetSendTime < 55) return;
+            lastNetSendTime = now;
+
+            const floorIdx = Math.max(0, Math.min(NUM_FLOORS - 1, Math.round(player.baseY / FLOOR_HEIGHT)));
+            roomChannel.send({
+                type: 'broadcast',
+                event: 'player_state',
+                payload: {
+                    id: MY_PLAYER_ID,
+                    nickname: player.nickname,
+                    x: Number(player.pos.x.toFixed(2)),
+                    baseY: Number(player.baseY.toFixed(2)),
+                    z: Number(player.pos.z.toFixed(2)),
+                    yaw: Number(player.yaw.toFixed(2)),
+                    floor: floorIdx,
+                    flashlightOn: player.flashlightOn,
+                    isHiding: player.isHiding,
+                    isDead: player.isDead
+                }
+            });
+
+            if (isRoomHost && ghost.mesh) {
+                roomChannel.send({
+                    type: 'broadcast',
+                    event: 'ghost_state',
+                    payload: {
+                        x: Number(ghost.pos.x.toFixed(2)),
+                        baseY: Number(ghost.baseY.toFixed(2)),
+                        z: Number(ghost.pos.z.toFixed(2)),
+                        yaw: Number(ghost.mesh.rotation.y.toFixed(2)),
+                        state: ghost.state
+                    }
+                });
+            }
+        }
+
+        // ==========================================
+        // 10. UI · 노이즈 · 메인 루프 · 입력 이벤트
+        // ==========================================
+        const noiseCanvas = document.getElementById('noise-canvas');
+        const noiseCtx = noiseCanvas.getContext('2d');
+        noiseCanvas.width = 200; noiseCanvas.height = 200;
+
+        function renderNoise() {
+            const img = noiseCtx.createImageData(200, 200);
+            const buf = new Uint32Array(img.data.buffer);
+            for (let i = 0; i < buf.length; i++) {
+                const v = Math.random() > 0.5 ? 255 : 0;
+                buf[i] = (24 << 24) | (v << 16) | (v << 8) | v;
+            }
+            noiseCtx.putImageData(img, 0, 0);
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const el = document.getElementById('hud-toast');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => el.classList.add('hidden'), 4200);
+        }
+
+        function updateFlashlightHUD() {
+            const el = document.getElementById('hud-flashlight-state');
+            el.textContent = player.flashlightOn ? 'ON [F]' : 'OFF [F]';
+            el.className = player.flashlightOn
+                ? 'mono-font text-xs font-bold text-emerald-400'
+                : 'mono-font text-xs font-bold text-zinc-500';
+        }
+
+        function requestLockSafe() {
+            try {
+                if (canvas.requestPointerLock) {
+                    const p = canvas.requestPointerLock();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                }
+            } catch (e) {}
+        }
+
+        function startGameSession(coopMode) {
+            audio.init();
+            const nickVal = document.getElementById('input-nickname').value.trim();
+            player.nickname = nickVal || ('학생_' + Math.floor(100 + Math.random() * 899));
+            const codeVal = document.getElementById('input-room-code').value.trim().toUpperCase() || String(Math.floor(1000 + Math.random() * 9000));
+            document.getElementById('input-room-code').value = codeVal;
+
+            isMultiplayer = coopMode;
+            activeRoomCode = coopMode ? codeVal : 'SOLO';
+            elapsedTime = 0;
+
+            buildWorld(activeRoomCode);
+            resetPlayerSpawn(activeRoomCode, 0);
+
+            document.getElementById('title-screen').classList.add('hidden');
+            document.getElementById('end-screen').classList.add('hidden');
+            document.getElementById('pause-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            document.getElementById('hud-room-info').textContent = coopMode ? `ROOM: ${codeVal}` : 'SOLO MODE';
+
+            if (coopMode) {
+                connectSupabaseRoom(codeVal, player.nickname);
+                showToast(`방 코드 [${codeVal}] 입장! 열쇠 5개를 모아 탈출하세요.`);
+            } else {
+                document.getElementById('net-status-dot').className = 'w-2.5 h-2.5 rounded-full bg-zinc-500';
+                document.getElementById('net-status-text').textContent = '솔로 플레이';
+                document.getElementById('party-panel').classList.add('hidden');
+                showToast('12개 교실의 단서 메모를 읽고 열쇠 5개를 모두 찾으세요!');
+            }
+
+            gameRunning = true;
+            isPaused = false;
+            requestLockSafe();
+        }
+
+        function finishGame(isVictory) {
+            gameRunning = false;
+            isPaused = false;
+            player.isDead = !isVictory;
+            player.isEscaped = isVictory;
+            if (isMultiplayer) syncNetworkTick(performance.now() + 200);
+
+            document.body.classList.remove('caught-shake-active');
+            document.getElementById('locker-overlay').style.display = 'none';
+            document.getElementById('red-tint-screen').style.opacity = '0';
+            document.getElementById('danger-pulse').style.opacity = '0';
+            document.getElementById('devour-flash').style.opacity = '0';
+            document.getElementById('pause-screen').classList.add('hidden');
+
+            try {
+                if (document.pointerLockElement) document.exitPointerLock();
+            } catch (e) {}
+
+            const badge = document.getElementById('end-badge');
+            const title = document.getElementById('end-title');
+            const desc = document.getElementById('end-desc');
+
+            if (isVictory) {
+                badge.textContent = 'ESCAPED THE NIGHTMARE';
+                badge.className = 'mono-font inline-block px-3 py-1 rounded-full text-xs font-bold mb-3 bg-emerald-950 text-emerald-300 border border-emerald-700';
+                title.textContent = '폐교 탈출에 성공했습니다!';
+                desc.textContent = `열쇠 ${TOTAL_KEYS_REQUIRED}개를 모두 모아 잠긴 북쪽 철문을 열고 무사히 살아남았습니다.`;
+            } else {
+                badge.textContent = 'DEVOURED IN THE DARK';
+                badge.className = 'mono-font inline-block px-3 py-1 rounded-full text-xs font-bold mb-3 bg-red-950 text-red-300 border border-red-700';
+                title.textContent = '어둠 속에 삼켜졌습니다';
+                desc.textContent = '폐교를 배회하던 기괴한 존재에게 붙잡혔습니다. 다음엔 사물함에 숨어 발소리가 지나가길 기다리세요.';
+            }
+
+            const endEl = document.getElementById('end-screen');
+            endEl.classList.remove('hidden');
+            endEl.classList.add('flex');
+        }
+
+        let lastFrameTime = performance.now();
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+            lastFrameTime = now;
+
+            if (gameRunning && (!isPaused || isMultiplayer)) {
+                elapsedTime += dt;
+
+                updateElevator(dt);
+
+                flickeringLights.forEach(fl => {
+                    if (Math.random() < 0.08) {
+                        fl.light.intensity = Math.random() > 0.35 ? fl.baseIntensity : 0.1;
+                    }
+                });
+
+                keysList.forEach(k => {
+                    if (!k.collected) {
+                        k.mesh.rotation.y += dt * 2.2;
+                        k.mesh.position.y = k.baseY + 1.08 + Math.sin(elapsedTime * 3 + k.id) * 0.08;
+                    }
+                });
+
+                cluesList.forEach(c => {
+                    c.mesh.position.y = c.baseY + (c.yOff || 0.92) + Math.sin(elapsedTime * 2.4 + c.id) * 0.025;
+                });
+
+                doorsList.forEach(d => {
+                    d.currentAngle = THREE.MathUtils.lerp(d.currentAngle, d.targetAngle, 0.16);
+                    d.pivot.rotation.y = d.currentAngle;
+                });
+
+                remotePlayers.forEach(rp => {
+                    if (!rp.group.visible) return;
+                    const prev = rp.group.position.clone();
+                    rp.group.position.lerp(rp.targetPos, 0.25);
+                    rp.group.rotation.y = rp.targetYaw + Math.PI;
+                    if (prev.distanceTo(rp.group.position) > 0.01) {
+                        rp.legL.rotation.x = Math.sin(elapsedTime * 11) * 0.45;
+                        rp.legR.rotation.x = -Math.sin(elapsedTime * 11) * 0.45;
+                    } else {
+                        rp.legL.rotation.x = 0;
+                        rp.legR.rotation.x = 0;
+                    }
+                });
+
+                for (let i = pingBeacons.length - 1; i >= 0; i--) {
+                    pingBeacons[i].life -= dt;
+                    if (pingBeacons[i].life <= 0) {
+                        worldGroup.remove(pingBeacons[i].mesh);
+                        pingBeacons.splice(i, 1);
+                    }
+                }
+
+                updatePlayer(dt);
+                updateInteractions();
+                updateGhost(dt);
+                syncNetworkTick(now);
+            } else if (!gameRunning) {
+                const ang = now * 0.0002;
+                camera.position.set(Math.cos(ang) * 5, 2.2, Math.sin(ang) * 5);
+                camera.lookAt(0, 1.5, 0);
+            }
+
+            if (Math.random() < 0.35) renderNoise();
+            renderer.render(scene, camera);
+        }
+
+        // 버튼 & 입력 리스너
+        document.getElementById('btn-random-code').addEventListener('click', () => {
+            document.getElementById('input-room-code').value = String(Math.floor(1000 + Math.random() * 9000));
+        });
+        document.getElementById('btn-start-coop').addEventListener('click', () => startGameSession(true));
+        document.getElementById('btn-start-solo').addEventListener('click', () => startGameSession(false));
+        document.getElementById('btn-restart').addEventListener('click', () => {
+            document.getElementById('end-screen').classList.add('hidden');
+            document.getElementById('end-screen').classList.remove('flex');
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('title-screen').classList.remove('hidden');
+        });
+        document.getElementById('pause-btn').addEventListener('click', () => {
+            if (!gameRunning) return;
+            isPaused = true;
+            document.getElementById('pause-screen').classList.remove('hidden');
+            try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) {}
+        });
+        document.getElementById('btn-resume').addEventListener('click', () => {
+            isPaused = false;
+            document.getElementById('pause-screen').classList.add('hidden');
+            requestLockSafe();
+        });
+        document.getElementById('btn-to-lobby').addEventListener('click', async () => {
+            gameRunning = false;
+            isPaused = false;
+            if (roomChannel && supabaseClient) {
+                try { await supabaseClient.removeChannel(roomChannel); } catch (e) {}
+                roomChannel = null;
+            }
+            document.getElementById('pause-screen').classList.add('hidden');
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('title-screen').classList.remove('hidden');
+        });
+
+        document.getElementById('sens-slider').addEventListener('input', (e) => {
+            mouseSensitivity = parseFloat(e.target.value);
+            document.getElementById('sens-label').textContent = mouseSensitivity.toFixed(1);
+        });
+
+        let isDragging = false;
+        let lastX = 0, lastY = 0;
+
+        function rotateCameraByDelta(dx, dy) {
+            const sens = 0.0024 * mouseSensitivity;
+            if (player.isHiding) {
+                player.peekYawOffset = THREE.MathUtils.clamp(player.peekYawOffset - dx * sens, -0.6, 0.6);
+                player.pitch = THREE.MathUtils.clamp(player.pitch - dy * sens, -0.35, 0.35);
+            } else {
+                player.yaw -= dx * sens;
+                player.pitch = THREE.MathUtils.clamp(player.pitch - dy * sens, -Math.PI / 2.2, Math.PI / 2.2);
+            }
+        }
+
+        document.addEventListener('mousemove', (e) => {
+            if (!gameRunning || isPaused || player.isDevouring) return;
+            if (document.pointerLockElement === canvas) {
+                rotateCameraByDelta(e.movementX, e.movementY);
+            } else if (isDragging) {
+                rotateCameraByDelta((e.clientX - lastX) * 1.6, (e.clientY - lastY) * 1.6);
+                lastX = e.clientX;
+                lastY = e.clientY;
+            }
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (!gameRunning || isPaused) return;
+            isDragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            if (document.pointerLockElement !== canvas) requestLockSafe();
+        });
+        window.addEventListener('mouseup', () => { isDragging = false; });
+
+        canvas.addEventListener('touchstart', (e) => {
+            if (!gameRunning || isPaused || e.touches.length === 0) return;
+            isDragging = true;
+            lastX = e.touches[0].clientX;
+            lastY = e.touches[0].clientY;
+        }, { passive: true });
+        canvas.addEventListener('touchmove', (e) => {
+            if (!gameRunning || isPaused || !isDragging || e.touches.length === 0) return;
+            rotateCameraByDelta((e.touches[0].clientX - lastX) * 1.8, (e.touches[0].clientY - lastY) * 1.8);
+            lastX = e.touches[0].clientX;
+            lastY = e.touches[0].clientY;
+        }, { passive: true });
+        canvas.addEventListener('touchend', () => { isDragging = false; });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'KeyW' || e.code === 'ArrowUp') moveKeys.w = true;
+            if (e.code === 'KeyS' || e.code === 'ArrowDown') moveKeys.s = true;
+            if (e.code === 'KeyA') moveKeys.a = true;
+            if (e.code === 'KeyD') moveKeys.d = true;
+            if (e.code === 'ArrowLeft') moveKeys.turnLeft = true;
+            if (e.code === 'ArrowRight') moveKeys.turnRight = true;
+            if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') moveKeys.shift = true;
+
+            if (!gameRunning || isPaused || player.isDevouring) return;
+            if (e.code === 'KeyF' && !player.isHiding) {
+                player.flashlightOn = !player.flashlightOn;
+                flashlight.visible = player.flashlightOn;
+                audio.playClickSound();
+                updateFlashlightHUD();
+            }
+            if (e.code === 'KeyE') triggerInteraction();
+            if (e.code === 'KeyP') {
+                isPaused = true;
+                document.getElementById('pause-screen').classList.remove('hidden');
+            }
+            if (e.code === 'Digit1') triggerQuickPing('열쇠 발견!');
+            if (e.code === 'Digit2') triggerQuickPing('귀신 근처에 있음! 조심!');
+            if (e.code === 'Digit3') triggerQuickPing('이쪽으로 집결!');
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'KeyW' || e.code === 'ArrowUp') moveKeys.w = false;
+            if (e.code === 'KeyS' || e.code === 'ArrowDown') moveKeys.s = false;
+            if (e.code === 'KeyA') moveKeys.a = false;
+            if (e.code === 'KeyD') moveKeys.d = false;
+            if (e.code === 'ArrowLeft') moveKeys.turnLeft = false;
+            if (e.code === 'ArrowRight') moveKeys.turnRight = false;
+            if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') moveKeys.shift = false;
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        document.getElementById('input-room-code').value = String(Math.floor(1000 + Math.random() * 9000));
+        buildWorld('PREVIEW_WORLD');
+        requestAnimationFrame(animate);
+    </script>
+</body>
+</html>
